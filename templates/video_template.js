@@ -1,0 +1,160 @@
+/**
+ * JMlis 视频插件模板（apiVersion: 1）
+ *
+ * 使用步骤：
+ * 1. 复制本文件到 plugins/<你的插件key>/main.js
+ * 2. 修改 key（小写字母/数字/_/-，须与目录名一致）、name、homepage、domains
+ * 3. 实现 feed / search / detail / videos（注意：带时效 token 的视频直链请勿缓存，每次现取）
+ * 4. 运行校验与索引生成：node tools/publish_plugins.mjs --check-templates
+ * 5. 真网联调：node tools/test_plugin.mjs <你的插件key>
+ */
+(() => {
+  const BASE = 'https://video.example.com';
+
+  function assertId(raw) {
+    const id = String(raw || '').trim();
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+      throw Jmlis.error('NOT_FOUND', '影片编号无效');
+    }
+    return id;
+  }
+
+  function safeHttps(raw) {
+    const u = Jmlis.url.parse(String(raw || '').trim(), BASE);
+    return u && u.protocol === 'https:' && !u.username && !u.password ? u.href : '';
+  }
+
+  Jmlis.register({
+    apiVersion: 1,
+    key: 'example_video',
+    name: '示例视频源',
+    version: '1.0.0',
+    minAppVersion: '3.0.0',
+    type: 'video',
+    category: 'anime', // anime / video / other
+    language: 'zh',
+    color: '#E5355F',
+    description: '示例视频源插件模板（请替换为实际描述）',
+    homepage: BASE,
+    domains: ['video.example.com'],
+    network: {
+      // 无 CF 挑战用 native；有 CF/强风控挑战用 browser（会使用可见交互 WebView 过盾）
+      mode: 'native',
+      origin: BASE,
+      vpnHint: false,
+    },
+    media: {
+      mode: 'native',
+      scope: 'session',
+      origin: BASE,
+    },
+    imageHeaders: { Referer: `${BASE}/` },
+    settings: [
+      {
+        key: 'quality',
+        type: 'select',
+        label: '默认清晰度',
+        default: '1080',
+        options: [
+          { value: '1080', label: '1080P' },
+          { value: '720', label: '720P' },
+          { value: '480', label: '480P' },
+        ],
+      },
+    ],
+    defaultFeed: 'latest',
+    feeds: [
+      { key: 'latest', label: '最新' },
+      { key: 'popular', label: '热门' },
+    ],
+    searchHint: '搜索影片标题或标签',
+
+    async feed(feedKey, req = {}) {
+      const page = Math.max(1, Number(req.page) || 1);
+      const res = await this.http.get(`${BASE}/videos`, {
+        params: { sort: feedKey, page },
+      });
+      this.http.ensureOk(res);
+      const doc = await Jmlis.html.parse(res.body);
+      const items = doc.select('.video-card').map((card) => {
+        const a = card.selectFirst('a[href]');
+        const img = card.selectFirst('img');
+        if (!a) return null;
+        return {
+          id: assertId(a.attr('data-id')),
+          title: Jmlis.utils.collapseWhitespace(a.text()),
+          cover: img ? safeHttps(img.attr('data-src') || img.attr('src')) : '',
+          duration: '',
+          mediaKind: 'video',
+        };
+      }).filter(Boolean);
+      return {
+        items,
+        page,
+        hasNext: doc.selectFirst('.next') !== null,
+      };
+    },
+
+    async search(req = {}) {
+      const page = Math.max(1, Number(req.page) || 1);
+      const res = await this.http.get(`${BASE}/search`, {
+        params: { q: String(req.keyword || '').trim(), page },
+      });
+      this.http.ensureOk(res);
+      const doc = await Jmlis.html.parse(res.body);
+      const items = []; // 按站点 DOM 解析
+      return { items, page, hasNext: doc.selectFirst('.next') !== null };
+    },
+
+    async detail(workId) {
+      const id = assertId(workId);
+      const res = await this.http.get(`${BASE}/watch/${id}`);
+      this.http.ensureOk(res);
+      const doc = await Jmlis.html.parse(res.body);
+      const titleEl = doc.selectFirst('h1');
+      if (!titleEl) throw Jmlis.error('NOT_FOUND', '影片不存在');
+      return {
+        id,
+        title: titleEl.text(),
+        cover: '',
+        url: `${BASE}/watch/${id}`,
+        authors: [],
+        description: '',
+        chapters: null,
+        singleChapterId: id,
+        mediaKind: 'video',
+        tags: [],
+      };
+    },
+
+    // 返回可用播放地址数组；客户端会通过本地回环代理播放并自动附带 headers
+    async videos(workId) {
+      const id = assertId(workId);
+      const res = await this.http.get(`${BASE}/watch/${id}`);
+      this.http.ensureOk(res);
+      const doc = await Jmlis.html.parse(res.body);
+      const list = doc.select('video source[src]').map((s) => {
+        const url = safeHttps(s.attr('src'));
+        if (!url) return null;
+        const q = Number(s.attr('size')) || 0;
+        return {
+          quality: String(q),
+          label: q ? `${q}P` : '原画',
+          url,
+          format: /\.m3u8(?:$|\?)/i.test(url) ? 'hls' : 'mp4',
+          headers: { Referer: `${BASE}/` },
+        };
+      }).filter(Boolean);
+
+      if (!list.length) {
+        throw Jmlis.error('NOT_FOUND', '没有找到可用的视频源');
+      }
+
+      list.sort((a, b) => (Number(b.quality) || 0) - (Number(a.quality) || 0));
+      const pref = Number(this.settings && this.settings.quality) || 1080;
+      const best = list.find((s) => (Number(s.quality) || 0) <= pref) || list[list.length - 1];
+      best.preferred = true;
+      return list;
+    },
+  });
+})();
