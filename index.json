@@ -4,12 +4,12 @@
   "name": "JMlis 插件仓库",
   "description": "JMlis 漫画、小说与视频扩展插件仓库（支持在线订阅、校验与更新）",
   "homepage": "https://github.com/Yalis0910/JMlis-Plugin",
-  "updatedAt": "2026-12-28T03:44:07.793Z",
+  "updatedAt": "2026-12-28T03:56:24.057Z",
   "plugins": [
     {
       "key": "alicesw",
       "name": "爱丽丝书屋",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "novel",
@@ -17,7 +17,7 @@
       "language": "zh",
       "description": "爱丽丝书屋小说源，支持热门、更新、榜单、分类、搜索与正文阅读",
       "file": "plugins/alicesw/main.js",
-      "sha256": "9ad4f3c381f6496980f1030e0800e44339823fe053227bd1fe5a1adf87619212",
+      "sha256": "8a2f408ea51437e1599e2f27ede200ecdc801e9779fd53c3073390a9c592260c",
       "domains": [
         "www.alicesw.com"
       ],

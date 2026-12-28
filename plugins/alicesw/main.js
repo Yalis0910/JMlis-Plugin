@@ -512,6 +512,32 @@
     return utf8Decode(rc4(key, data));
   }
 
+  function normalizeNewlines(text) {
+    return String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+  }
+
+  async function extractParagraphs(content) {
+    const text = normalizeNewlines(content);
+    if (!/<\/?[a-zA-Z][^>]*>/.test(text)) {
+      return text.split('\n').map(function (line) { return collapse(line); }).filter(Boolean);
+    }
+    let prepared = '';
+    let inTag = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text.charAt(i);
+      if (ch === '<') {
+        const next = text.charAt(i + 1);
+        if (next && /[A-Za-z\/!]/.test(next)) inTag = true;
+      } else if (ch === '>' && inTag) {
+        inTag = false;
+      }
+      if (ch === '\n' && !inTag) prepared += '<br>';
+      else prepared += ch;
+    }
+    const doc = await Jmlis.html.parse(prepared);
+    return Jmlis.html.paragraphs(doc).map(function (line) { return collapse(line); }).filter(Boolean);
+  }
+
   async function getChapterData(ctx, chapterNo) {
     const read = function (token) {
       return request(ctx, 'get', '/chapters/' + encodeURIComponent(chapterNo), {
@@ -573,13 +599,7 @@
     }
     if (!html) throw Jmlis.error('PARSE', '小说正文为空或受限');
 
-    const doc = await Jmlis.html.parse(html);
-    let paragraphs = Jmlis.html.paragraphs(doc);
-    if (!paragraphs.length) throw Jmlis.error('PARSE', '小说正文为空或受限');
-    if (paragraphs.length === 1 && /\n/.test(paragraphs[0])) {
-      paragraphs = paragraphs[0].split(/\n+/);
-    }
-    paragraphs = paragraphs.map(function (line) { return collapse(line); }).filter(Boolean);
+    const paragraphs = await extractParagraphs(html);
     if (!paragraphs.length) throw Jmlis.error('PARSE', '小说正文为空或受限');
 
     const title = collapse(chapter.display_title || chapter.title || '') || ('章节 ' + chapterNo);
@@ -590,7 +610,7 @@
     apiVersion: 1,
     key: 'alicesw',
     name: '爱丽丝书屋',
-    version: '1.0.0',
+    version: '1.0.1',
     minAppVersion: '3.0.0',
     type: 'novel',
     category: 'novel',
