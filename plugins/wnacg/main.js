@@ -166,6 +166,106 @@
     }
   }
 
+  function decodeBase64Bytes(input) {
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    const clean = String(input || '').replace(/[^A-Za-z0-9+/]/g, '');
+    const out = [];
+    let buffer = 0;
+    let bits = 0;
+    for (let i = 0; i < clean.length; i++) {
+      buffer = (buffer << 6) | chars.indexOf(clean[i]);
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        out.push((buffer >> bits) & 255);
+      }
+    }
+    return out;
+  }
+
+  function decodeUtf8Bytes(bytes) {
+    let out = '';
+    for (let i = 0; i < bytes.length;) {
+      const b = bytes[i++];
+      if (b < 0x80) out += String.fromCharCode(b);
+      else if (b >= 0xc0 && b < 0xe0 && i < bytes.length) {
+        out += String.fromCharCode(((b & 0x1f) << 6) | (bytes[i++] & 0x3f));
+      } else if (b >= 0xe0 && b < 0xf0 && i + 1 < bytes.length) {
+        const b2 = bytes[i++];
+        const b3 = bytes[i++];
+        out += String.fromCharCode(((b & 0x0f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f));
+      } else if (b >= 0xf0 && b < 0xf8 && i + 2 < bytes.length) {
+        const b2 = bytes[i++];
+        const b3 = bytes[i++];
+        const b4 = bytes[i++];
+        let cp = ((b & 0x07) << 18) | ((b2 & 0x3f) << 12) | ((b3 & 0x3f) << 6) | (b4 & 0x3f);
+        cp -= 0x10000;
+        out += String.fromCharCode(0xd800 + (cp >> 10), 0xdc00 + (cp & 0x3ff));
+      } else {
+        out += '\ufffd';
+      }
+    }
+    return out;
+  }
+
+  function fnv1a32(text) {
+    let hash = 2166136261 >>> 0;
+    const str = String(text || '');
+    for (let i = 0; i < str.length; i++) {
+      hash ^= str.charCodeAt(i);
+      hash = Math.imul(hash, 16777619) >>> 0;
+    }
+    return hash >>> 0;
+  }
+
+  function normalizedHostname(value) {
+    let host = String(value || '').toLowerCase().trim().replace(/:\d+$/, '').replace(/\.+$/, '');
+    if (host.indexOf('www.') === 0) host = host.slice(4);
+    return host;
+  }
+
+  function decodePagePath(encoded, key, index) {
+    const bytes = decodeBase64Bytes(encoded);
+    let x = (key ^ (Math.imul(index | 0, 2654435761) >>> 0)) >>> 0;
+    if (x === 0) x = 0x9e3779b9;
+    for (let i = 0; i < bytes.length; i++) {
+      x = (x ^ ((x << 13) >>> 0)) >>> 0;
+      x = (x ^ (x >>> 17)) >>> 0;
+      x = (x ^ ((x << 5) >>> 0)) >>> 0;
+      bytes[i] = (bytes[i] ^ (x & 255)) & 255;
+    }
+    return decodeUtf8Bytes(bytes);
+  }
+
+  function decodeEncryptedPages(data, origin) {
+    if (!data || !data.h_sig || !Array.isArray(data.p_enc) || data.p_enc.length === 0) return [];
+    let hostname = '';
+    try {
+      hostname = normalizedHostname(new URL(origin).hostname);
+    } catch (_) {
+      return null;
+    }
+    const key = fnv1a32(hostname + '|rM9#kL2$vP7!qX4');
+    const signature = (fnv1a32(hostname + '|wN5@cG8^tB3&zH6') >>> 0).toString(16).padStart(8, '0');
+    if (signature !== String(data.h_sig)) return null;
+    const hosts = Array.isArray(data.h_map) ? data.h_map : [];
+    const base = Array.isArray(data.page_url) ? data.page_url.length : 0;
+    const out = [];
+    for (let j = 0; j < data.p_enc.length; j++) {
+      const pair = data.p_enc[j];
+      const hostIndex = Array.isArray(pair) ? (pair[0] | 0) : 0;
+      const encoded = Array.isArray(pair) ? pair[1] : '';
+      const path = decodePagePath(encoded, key, base + j);
+      if (!path) continue;
+      const full = String(hosts[hostIndex] || '') + path;
+      out.push({
+        url: full.replace(/^http:\/\//i, 'https://').replace(/^\/\//, 'https://'),
+        index: base + j,
+      });
+    }
+    return out;
+  }
+
   function assertLoggedIn(body, resUrl) {
     const html = String(body || '');
     const urlStr = String(resUrl || '');
@@ -190,7 +290,7 @@
     apiVersion: 1,
     key: 'wnacg',
     name: '绅士漫画',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'doujin',
@@ -525,19 +625,24 @@
       const task = (async () => {
         const pages = await this.request(`/photos-item-aid-${id}.html`, async (body, origin) => {
           const data = extractInitData(body);
-          if (!Array.isArray(data.page_url) || data.page_url.length === 0) {
+          const rawPages = Array.isArray(data.page_url) ? data.page_url : [];
+          const entries = rawPages.map((rawUrl, index) => ({ url: rawUrl, index }));
+          const extra = decodeEncryptedPages(data, origin);
+          if (extra === null) throw Jmlis.error('PARSE', '图片清单校验失败');
+          for (const item of extra) entries.push(item);
+          if (entries.length === 0) {
             throw Jmlis.error('NOT_FOUND', '内容不存在');
           }
-          return data.page_url.map((rawUrl, index) => {
-            const url = imageUrl(rawUrl, origin);
+          return entries.map((item) => {
+            const url = imageUrl(item.url, origin);
             if (!url) throw Jmlis.error('PARSE', '无效的图片地址');
-            const size = data.page_size && data.page_size[index];
+            const size = data.page_size && data.page_size[item.index];
             return {
               url,
               headers: { Referer: origin + '/' },
               width: Number(size && size[0]) || undefined,
               height: Number(size && size[1]) || undefined,
-              cacheKey: `wnacg:${id}:${index}`,
+              cacheKey: `wnacg:${id}:${item.index}`,
             };
           });
         });

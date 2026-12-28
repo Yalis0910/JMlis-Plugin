@@ -4,7 +4,7 @@
   "name": "JMlis 插件仓库",
   "description": "JMlis 漫画、小说与视频扩展插件仓库（支持在线订阅、校验与更新）",
   "homepage": "https://github.com/Yalis0910/JMlis-Plugin",
-  "updatedAt": "2026-12-28T05:48:50.697Z",
+  "updatedAt": "2026-12-28T09:55:56.727Z",
   "plugins": [
     {
       "key": "alicesw",
@@ -47,15 +47,15 @@
     {
       "key": "hanime1",
       "name": "Hanime1",
-      "version": "1.1.0",
+      "version": "1.3.0",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
       "category": "anime",
       "language": "zh",
-      "description": "里番、泡面番与 3D 动画，支持多清晰度在线播放、喜欢/稍后观看与播放清单（需过盾）",
+      "description": "里番、泡面番与 3D 动画，支持多清晰度在线播放、评论、相关推荐、订阅内容、喜欢/稍后观看与播放清单（需过盾）",
       "file": "plugins/hanime1/main.js",
-      "sha256": "778d814341c3d09003a4064b883a69e84879b8f27a94044ed723a7bcf414a7d8",
+      "sha256": "3d8c5c2abbcc4be8a8f60af2c583ae604f57b456d34b5b45bb7bc7998ed8d6dc",
       "domains": [
         "hanime1.me"
       ],
@@ -66,7 +66,7 @@
     {
       "key": "wnacg",
       "name": "绅士漫画",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "comic",
@@ -74,7 +74,7 @@
       "language": "multi",
       "description": "汉化漫画与图集，支持 18 分类、多话合集、自动切换线路与原站书架收藏",
       "file": "plugins/wnacg/main.js",
-      "sha256": "cc383036af200259b75988ec9d55548c420810f870aacc27d2f023e7eb9aae45",
+      "sha256": "4b73eb3dd52268563afa0a7efebf4264ed6415804f717cba765a658c3882d957",
       "domains": [
         "wnacg.com",
         "wnacg.ru",

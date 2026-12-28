@@ -74,10 +74,18 @@ plugins/
 `CLOUDFLARE`、`CONFIRM_REQUIRED`、`LOGIN_REQUIRED`、`NOT_FOUND`、`BLOCKED`、`NETWORK`、`TIMEOUT`、`HTTP`、`PARSE`、`CONFIG`、`UNSUPPORTED`、`INTERNAL`
 
 ### 按类型需要实现的方法
-- **通用**：`feed(feedKey, req)`、`search(req)`、`detail(workId)`；可选 `init()`、`filterOptions(req)`、`comments(workId, req)`
+- **通用**：`feed(feedKey, req)`、`search(req)`、`detail(workId)`；可选 `init()`、`filterOptions(req)`、`searchSuggestions(keyword)`、`related(workId, req)`、`comments(workId, req)`
 - **漫画 (`comic`)**：`chapter(workId, chapterId)`、`resolveImage(req)`
 - **小说 (`novel`)**：`textChapter(workId, chapterId)`
-- **视频 (`video`)**：`videos(workId, chapterId)`（带时效 token 的地址请每次现取，勿长期缓存）
+- **视频 (`video`)**：`videos(workId, chapterId)`（带时效 token 的地址请每次现取，勿长期缓存；可标记 `preferred: true` 指定默认清晰度）
+
+### 可选扩展数据字段
+客户端会按字段渐进增强展示，全部字段均为可选并向后兼容：
+- **列表卡片 `WorkItem`**：`coverAspect`（宽高比，>1.15 自动切换横版封面布局）、`duration`（封面右下角角标）、`views`（整数播放/阅读量）、`likes`（如 `'92%'`）、`uploaded`
+- **详情页 `WorkDetail`**：`subtitle`、`coverAspect`、`uploader`、`category`、`views`、`uploaded`、`likes`、`authorSearch`（`{ keyword, filters? }`）、`seriesTitle`、`series`（`WorkItem[]`）、`related`（`WorkItem[]`，为空时客户端会尝试调用独立 `related()` 方法）、`tags[].tags[]` 可携带 `filters`（允许 `keyword: ''` 纯筛选跳转）、`isFavorited`、`favoriteFolderId`、`isSubscribed`
+- **评论 `comments(workId, { page, parentId? })`**：返回 `{ items, page?, hasNext }`；单条评论支持 `author: { name, avatar? }`、`body`（保留换行）、`date`、`likes`、`replyCount`、`repliesAvailable`、`replies`（支持内联与多级懒加载）
+- **搜索联想 `searchSuggestions(keyword)`**：返回 `string[]` 或 `[{ text / keyword / name / label }]`（客户端自动防抖并最多展示 12 项）
+- **独立推荐 `related(workId, { page, cursor? })`**：返回 `WorkPage`，支持「加载更多推荐」
 
 ### 可选：原站账号、书架/收藏与互动接口
 实现以下方法后，JMlis 客户端会自动点亮对应入口（未实现则自动隐藏）：
@@ -85,8 +93,8 @@ plugins/
 - `logout()` → 清理远端会话与插件侧 `__auth_*` 凭据（宿主退出时也会自动清空 Cookie 与全部 `__auth_*` 安全存储键）
 - `favoriteFolders()` → `[{ id, name, count? }]`（或 `{ folders / items: [...] }`）
 - `favorites({ folder?, page, cursor? })` → `{ items, page, totalPages?, hasNext, cursor? }`；未登录请抛出 `LOGIN_REQUIRED`
-- `interaction(workId, { type, value, folder? })` → `{ ok: boolean, favorited?: boolean, message?: string }`（写操作，宿主不自动重试、不绑定取消令牌）
-- `detail(workId)` 可选返回 `isFavorited?: boolean | null` 与 `favoriteFolderId?: string | null`，用于详情页初始收藏态回显
+- `interaction(workId, { type, value, folder? })` → `{ ok: boolean, favorited?: boolean, subscribed?: boolean, message?: string }`（`type` 支持 `'favorite'` / `'subscribe'`；写操作，宿主不自动重试、不绑定取消令牌）
+- `detail(workId)` 可选返回 `isFavorited?: boolean | null`、`favoriteFolderId?: string | null` 与 `isSubscribed?: boolean | null`，用于详情页初始状态回显（`isSubscribed` 为 `null` 时隐藏订阅按钮）
 
 ## 4. 浏览器模式与登录态约定
 
