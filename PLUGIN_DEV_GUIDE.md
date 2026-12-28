@@ -56,8 +56,8 @@ plugins/
 ## 3. 核心接口方法
 
 插件对象的方法内可通过 `this` 访问宿主注入的隔离上下文：
-- `this.http.get/post/head/text/json/ensureOk`
-- `this.store.get/set/remove/flush`（单插件 2 MiB 硬配额）
+- `this.http.get/post/put/patch/delete/del/head/text/json/ensureOk`（`POST`/`PUT`/`PATCH`/`DELETE` 视为非幂等写操作，宿主绝不自动重试）
+- `this.store.get/set/remove/flush`（普通键写入单插件 2 MiB 硬配额的 `kv.json`；以 `__auth_` 开头的键会自动路由至加密 `PluginSecureStorage`，不写入明文 `kv.json`、导出时自动剥离、退出登录时自动清空）
 - `this.cookies.get/set/remove/clear`（仅限本插件域名的安全存储）
 - `this.settings`（当前用户保存的插件设置快照）
 - `this.log(level, payload)`（自动脱敏日志）
@@ -79,9 +79,19 @@ plugins/
 - **小说 (`novel`)**：`textChapter(workId, chapterId)`
 - **视频 (`video`)**：`videos(workId, chapterId)`（带时效 token 的地址请每次现取，勿长期缓存）
 
+### 可选：原站账号、书架/收藏与互动接口
+实现以下方法后，JMlis 客户端会自动点亮对应入口（未实现则自动隐藏）：
+- `checkAccount()` → `{ loggedIn: boolean, username?: string }`
+- `logout()` → 清理远端会话与插件侧 `__auth_*` 凭据（宿主退出时也会自动清空 Cookie 与全部 `__auth_*` 安全存储键）
+- `favoriteFolders()` → `[{ id, name, count? }]`（或 `{ folders / items: [...] }`）
+- `favorites({ folder?, page, cursor? })` → `{ items, page, totalPages?, hasNext, cursor? }`；未登录请抛出 `LOGIN_REQUIRED`
+- `interaction(workId, { type, value, folder? })` → `{ ok: boolean, favorited?: boolean, message?: string }`（写操作，宿主不自动重试、不绑定取消令牌）
+- `detail(workId)` 可选返回 `isFavorited?: boolean | null` 与 `favoriteFolderId?: string | null`，用于详情页初始收藏态回显
+
 ## 4. 浏览器模式与登录态约定
 
 - 若站点在 Cloudflare 后，将 `network.mode` 设为 `'browser'`。JMlis 客户端会在需要时弹出**可见、可交互**的 WebView 供用户手动完成验证或登录，并将 Cookie 与匹配 User-Agent 同步到该插件的独立沙箱中。
+- 在内置浏览器登录模式（`BrowserSessionMode.login`）完成且当前页面域名命中插件 `domains` 白名单时，JMlis 还会自动同步 SPA `localStorage` 中的 `access_token` / `refresh_token` 到加密存储键 `__auth_access_token` / `__auth_refresh_token`（退出登录时自动清空）。
 - **严禁**在插件内编写绕过验证码、伪造验证凭证或硬编码个人 Cookie/Token 的代码。
 
 ## 5. 本地校验与提交流程

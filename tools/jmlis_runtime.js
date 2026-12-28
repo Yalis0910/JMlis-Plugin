@@ -912,6 +912,10 @@
     return {
       get: function (url, opts) { return send('GET', url, opts); },
       post: function (url, opts) { return send('POST', url, opts); },
+      put: function (url, opts) { return send('PUT', url, opts); },
+      patch: function (url, opts) { return send('PATCH', url, opts); },
+      delete: function (url, opts) { return send('DELETE', url, opts); },
+      del: function (url, opts) { return send('DELETE', url, opts); },
       head: function (url, opts) { return send('HEAD', url, opts); },
       text: function (url, opts) {
         return send('GET', url, opts).then(ensureOk).then(function (res) { return String(res.body || ''); });

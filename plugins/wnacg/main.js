@@ -166,19 +166,47 @@
     }
   }
 
+  function assertLoggedIn(body, resUrl) {
+    const html = String(body || '');
+    const urlStr = String(resUrl || '');
+    if (
+      /users-login/i.test(urlStr) ||
+      /id=["']login_form["']|用戶登錄|您沒有權限|需要登錄|點擊這裡登錄|请先登录|需要登录/i.test(html)
+    ) {
+      throw Jmlis.error('LOGIN_REQUIRED', '请先登录绅士漫画账号');
+    }
+  }
+
+  function maxPageFromPaginator(doc) {
+    let max = 0;
+    for (const a of doc.select('.paginator a[href]')) {
+      const n = Number(String(a.text() || '').trim());
+      if (Number.isInteger(n) && n > max) max = n;
+    }
+    return max > 0 ? max : null;
+  }
+
   Jmlis.register({
     apiVersion: 1,
     key: 'wnacg',
     name: '绅士漫画',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'doujin',
     language: 'multi',
     color: '#E86F9C',
-    description: '汉化漫画与图集，支持 18 分类、多话合集和自动切换线路',
+    description: '汉化漫画与图集，支持 18 分类、多话合集、自动切换线路与原站书架收藏',
     homepage: 'https://www.wnacg.com',
     domains: ['wnacg.com', 'wnacg.ru', 'wn001.cfd', 'wn002.cfd', 'wn10.cfd', 'wnacg01.link', 'wnacg02.link'],
+    account: {
+      type: 'cookies',
+      title: '站点账号（可选，登录后可访问原站书架与收藏）',
+      required: false,
+      loginUrl: 'https://www.wnacg.com/users-login.html',
+      cookieUrl: 'https://www.wnacg.com/',
+      requiredCookies: [],
+    },
     network: {
       mode: 'native',
       vpnHint: false,
@@ -251,6 +279,32 @@
       this.origins = merged;
       this.pageCache = new Map();
       this.pageRequests = new Map();
+      const savedFavMap = await this.store.get('fav_id_map');
+      this.favIdMap = (savedFavMap && typeof savedFavMap === 'object' && !Array.isArray(savedFavMap))
+        ? Object.assign({}, savedFavMap)
+        : {};
+    },
+
+    async _ensureFavIdMap() {
+      if (this.favIdMap && typeof this.favIdMap === 'object') return this.favIdMap;
+      const saved = await this.store.get('fav_id_map');
+      this.favIdMap = (saved && typeof saved === 'object' && !Array.isArray(saved))
+        ? Object.assign({}, saved)
+        : {};
+      return this.favIdMap;
+    },
+
+    async _saveFavIdMap(map) {
+      const keys = Object.keys(map);
+      if (keys.length > 500) {
+        const keep = keys.slice(keys.length - 500);
+        const trimmed = {};
+        for (const k of keep) trimmed[k] = map[k];
+        this.favIdMap = trimmed;
+      } else {
+        this.favIdMap = map;
+      }
+      try { await this.store.set('fav_id_map', this.favIdMap); } catch (_) {}
     },
 
     async refreshOrigins() {
@@ -282,35 +336,41 @@
       return this.originRefresh;
     },
 
-    async request(path, parse) {
+    async request(path, parse, reqOpts) {
       if (!String(path).startsWith('/') || String(path).startsWith('//')) {
         throw Jmlis.error('PARSE', '站点返回了无效结果');
       }
+      const options = reqOpts && typeof reqOpts === 'object' ? reqOpts : {};
+      const method = String(options.method || 'get').toLowerCase();
+      const isWrite = method !== 'get' && method !== 'head';
       const tried = new Set();
       let lastError = null;
-      for (let round = 0; round < 2; round++) {
+      const maxRounds = isWrite ? 1 : 2;
+      for (let round = 0; round < maxRounds; round++) {
         const snapshot = [...(this.origins || ORIGINS)];
         for (const origin of snapshot) {
           if (tried.has(origin)) continue;
           tried.add(origin);
           try {
-            const res = await this.http.get(origin + path, {
-              timeout: 12000,
-              headers: { Referer: origin + '/' },
-            });
+            const headers = Object.assign({ Referer: origin + '/' }, options.headers || {});
+            const httpOpts = { timeout: 12000, headers };
+            if (options.body !== undefined) httpOpts.body = options.body;
+            const res = await this.http[method](origin + path, httpOpts);
             this.http.ensureOk(res);
             if (!originOf(res.url || origin)) {
               throw Jmlis.error('PARSE', '镜像跳转异常');
             }
-            const value = await parse(String(res.body || ''), origin);
+            const value = await parse(String(res.body || ''), origin, res.url || origin);
             this.origins = [origin, ...(this.origins || ORIGINS).filter((o) => o !== origin)];
             await this.store.set('origin', origin);
             return value;
           } catch (err) {
+            if (err && err.code === 'LOGIN_REQUIRED') throw err;
             lastError = err;
+            if (isWrite) throw err;
           }
         }
-        if (round === 0) await this.refreshOrigins();
+        if (round === 0 && !isWrite) await this.refreshOrigins();
       }
       throw lastError || Jmlis.error('NETWORK', '全部镜像节点不可用');
     },
@@ -557,6 +617,134 @@
         }
         return { items, hasNext: rows.length === 10 };
       });
+    },
+
+    async checkAccount() {
+      try {
+        return await this.request('/users-users_fav.html', async (body, origin, resUrl) => {
+          assertLoggedIn(body, resUrl);
+          const doc = await Jmlis.html.parse(body);
+          const nameEl = doc.selectFirst('.user_name, #settings_person a[href*="users"]');
+          const username = nameEl ? Jmlis.utils.collapseWhitespace(nameEl.text()) : '';
+          return { loggedIn: true, username: username || '已登录' };
+        });
+      } catch (err) {
+        if (err && err.code === 'LOGIN_REQUIRED') return { loggedIn: false };
+        throw err;
+      }
+    },
+
+    async favoriteFolders() {
+      return this.request('/users-addfav-id-210814.html', async (body, origin, resUrl) => {
+        assertLoggedIn(body, resUrl);
+        const doc = await Jmlis.html.parse(body);
+        const folders = [];
+        for (const opt of doc.select('select option')) {
+          const val = String(opt.attr('value') || '').trim();
+          const name = Jmlis.utils.collapseWhitespace(opt.text());
+          if (!val || !name) continue;
+          folders.push({ id: val, name });
+        }
+        return folders;
+      });
+    },
+
+    async favorites(req = {}) {
+      const page = Math.max(1, Math.floor(Number(req && req.page) || 1));
+      const folder = req && req.folder != null ? String(req.folder).trim() : '';
+      const path = `/users-users_fav-page-${page}-c-${encodeURIComponent(folder || '0')}.html`;
+      return this.request(path, async (body, origin, resUrl) => {
+        assertLoggedIn(body, resUrl);
+        const doc = await Jmlis.html.parse(body);
+        const favMap = await this._ensureFavIdMap();
+        let mapDirty = false;
+        const items = [];
+        for (const card of doc.select('div.asTB')) {
+          const link = card.selectFirst('p.l_title a[href]');
+          if (!link) continue;
+          const m = String(link.attr('href') || '').match(/-aid-(\d+)/);
+          if (!m) continue;
+          const aid = m[1];
+          const img = card.selectFirst('div.thumb img');
+          const rawCover = img ? (img.attr('data-original') || img.attr('src')) : '';
+          const timeEl = card.selectFirst('p.l_catg span');
+          const uploaded = timeEl
+            ? Jmlis.utils.collapseWhitespace(timeEl.text().replace(/創建時間[：:]|创建时间[：:]/, ''))
+            : '';
+          const delEl = card.selectFirst('p.alopt a[onclick]');
+          const delMatch = delEl ? String(delEl.attr('onclick') || '').match(/del-id-(\d+)/) : null;
+          if (delMatch) {
+            favMap[aid] = delMatch[1];
+            mapDirty = true;
+          }
+          items.push({
+            id: aid,
+            title: Jmlis.utils.collapseWhitespace(link.text()),
+            cover: imageUrl(rawCover, origin),
+            uploaded,
+          });
+        }
+        if (mapDirty) await this._saveFavIdMap(favMap);
+        const totalPages = maxPageFromPaginator(doc);
+        const pi = pageInfo(doc, origin, page);
+        const out = {
+          items,
+          page,
+          hasNext: totalPages ? page < totalPages : pi.hasNext,
+        };
+        if (totalPages) out.totalPages = totalPages;
+        return out;
+      });
+    },
+
+    async interaction(workId, req = {}) {
+      if (!req || req.type !== 'favorite') {
+        throw Jmlis.error('UNSUPPORTED', '暂不支持该互动操作');
+      }
+      const aid = idOf(workId);
+      if (req.value === true) {
+        let favcId = req.folder != null ? String(req.folder).trim() : '';
+        if (!favcId) {
+          const folders = await this.favoriteFolders();
+          favcId = folders.length > 0 ? folders[0].id : '0';
+        }
+        return this.request(
+          `/users-save_fav-id-${aid}.html`,
+          async (body, origin, resUrl) => {
+            assertLoggedIn(body, resUrl);
+            return { ok: true, favorited: true };
+          },
+          {
+            method: 'post',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: `favc_id=${encodeURIComponent(favcId)}`,
+          }
+        );
+      }
+
+      const favMap = await this._ensureFavIdMap();
+      let favId = favMap[aid];
+      if (!favId) {
+        await this.favorites({ page: 1 });
+        const refreshed = await this._ensureFavIdMap();
+        favId = refreshed[aid];
+      }
+      if (!favId) {
+        return {
+          ok: false,
+          message: '未在原站书架首页找到该作品的收藏记录，请先在原站收藏列表中浏览定位后再取消',
+        };
+      }
+      return this.request(
+        `/users-fav_del-id-${favId}.html?ajax=true&_t=${Math.random()}`,
+        async (body, origin, resUrl) => {
+          assertLoggedIn(body, resUrl);
+          const map = await this._ensureFavIdMap();
+          delete map[aid];
+          await this._saveFavIdMap(map);
+          return { ok: true, favorited: false };
+        }
+      );
     },
   });
 })();

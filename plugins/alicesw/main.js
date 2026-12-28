@@ -202,11 +202,119 @@
     return String(value == null ? '' : value).replace(/<[^>]*>/g, ' ');
   }
 
+  const AUTH_ACCESS_KEY = '__auth_access_token';
+  const AUTH_REFRESH_KEY = '__auth_refresh_token';
+  const JWT_EXP_MARGIN_MS = 30000;
+  let refreshPromise = null;
+
+  function decodeJwtPayload(token) {
+    if (!token || typeof token !== 'string') return null;
+    const parts = token.split('.');
+    if (parts.length < 2 || !parts[1]) return null;
+    try {
+      const bytes = base64ToBytes(parts[1]);
+      const obj = parseJson(utf8Decode(bytes));
+      return obj && typeof obj === 'object' ? obj : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function isJwtExpired(token) {
+    if (!token) return true;
+    const payload = decodeJwtPayload(token);
+    if (!payload || typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) {
+      return false;
+    }
+    return Date.now() >= payload.exp * 1000 - JWT_EXP_MARGIN_MS;
+  }
+
+  async function clearAuthTokens(ctx) {
+    try { await ctx.store.remove(AUTH_ACCESS_KEY); } catch (_) {}
+    try { await ctx.store.remove(AUTH_REFRESH_KEY); } catch (_) {}
+  }
+
+  async function refreshAccessToken(ctx, refreshToken) {
+    if (!refreshToken) return null;
+    if (refreshPromise) return refreshPromise;
+    const task = (async () => {
+      const result = await request(ctx, 'post', '/auth/refresh', {
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: { refresh_token: refreshToken },
+      });
+      if (!isOk(result.res)) {
+        const status = Number(result.res && result.res.status) || 0;
+        if (status === 401 || status === 403) {
+          await clearAuthTokens(ctx);
+          return null;
+        }
+        throw apiError(result, '登录凭证刷新失败');
+      }
+      const data = result.json && result.json.data ? result.json.data : result.json;
+      const nextAccess = data && data.access_token ? String(data.access_token).trim() : '';
+      const nextRefresh = data && data.refresh_token ? String(data.refresh_token).trim() : refreshToken;
+      if (!nextAccess) {
+        await clearAuthTokens(ctx);
+        return null;
+      }
+      await ctx.store.set(AUTH_ACCESS_KEY, nextAccess);
+      if (nextRefresh) await ctx.store.set(AUTH_REFRESH_KEY, nextRefresh);
+      return nextAccess;
+    })();
+    refreshPromise = task;
+    try {
+      return await task;
+    } finally {
+      if (refreshPromise === task) refreshPromise = null;
+    }
+  }
+
+  async function readValidAccessToken(ctx, forceRefresh) {
+    let access = String((await ctx.store.get(AUTH_ACCESS_KEY)) || '').trim();
+    const refresh = String((await ctx.store.get(AUTH_REFRESH_KEY)) || '').trim();
+    if ((!forceRefresh && access && !isJwtExpired(access))) {
+      return access;
+    }
+    if (refresh) {
+      const refreshed = await refreshAccessToken(ctx, refresh);
+      if (refreshed) return refreshed;
+    }
+    return access && !forceRefresh ? access : '';
+  }
+
+  async function authRequest(ctx, method, path, opts, authOpts) {
+    const options = opts ? Object.assign({}, opts) : {};
+    const allowRetry = Boolean(authOpts && authOpts.retryOn401) && method === 'get';
+    let token = await readValidAccessToken(ctx, false);
+    if (!token) {
+      throw Jmlis.error('LOGIN_REQUIRED', '请先在内置浏览器登录爱丽丝书屋账号');
+    }
+    const headers = Object.assign({}, options.headers || {}, {
+      Authorization: 'Bearer ' + token,
+    });
+    if (options.body !== undefined && !headers['Content-Type']) {
+      headers['Content-Type'] = 'application/json; charset=utf-8';
+    }
+    options.headers = headers;
+    let result = await request(ctx, method, path, options);
+    if (result.res.status === 401 && allowRetry) {
+      const refreshed = await readValidAccessToken(ctx, true);
+      if (refreshed) {
+        options.headers = Object.assign({}, options.headers, {
+          Authorization: 'Bearer ' + refreshed,
+        });
+        result = await request(ctx, method, path, options);
+      }
+    }
+    return result;
+  }
+
   function normalizeBook(item) {
     if (!item || typeof item !== 'object') return null;
     const no = item.book_no == null ? '' : String(item.book_no).trim();
     if (!BOOK_NO_RE.test(no)) return null;
-    const author = authorOf(item);
+    const rawAuthor = item.book_author != null ? item.book_author : authorOf(item);
+    const author = collapse(rawAuthor);
     const tags = [];
     const rawTags = Array.isArray(item.tags) ? item.tags : [];
     for (const raw of rawTags) {
@@ -218,16 +326,16 @@
     const description = collapse(stripTags(item.synopsis || (item.content && item.content.synopsis) || ''));
     return {
       id: no,
-      title: collapse(item.title) || no,
+      title: collapse(item.title || item.book_title) || no,
       authors: author ? [author] : [],
-      cover: coverUrl(item.cover_url),
+      cover: coverUrl(item.cover_url || item.book_cover_url),
       subtitle: category,
       description: description.length > 200 ? description.slice(0, 200) + '…' : description,
       category,
       tags,
       language: 'zh',
       mediaKind: 'novel',
-      uploaded: String(item.last_chapter_at || item.updated_at || ''),
+      uploaded: String(item.last_chapter_at || item.updated_at || item.added_at || ''),
       views: Number(item.view_count) || 0,
       favorites: Number(item.favorite_count) || 0,
     };
@@ -610,13 +718,13 @@
     apiVersion: 1,
     key: 'alicesw',
     name: '爱丽丝书屋',
-    version: '1.0.1',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'novel',
     category: 'novel',
     language: 'zh',
     color: '#0485F7',
-    description: '爱丽丝书屋小说源，支持热门、更新、榜单、分类、搜索与正文阅读',
+    description: '爱丽丝书屋小说源，支持热门、更新、榜单、分类、搜索、正文阅读与原站书架收藏同步',
     homepage: BASE,
     domains: ['www.alicesw.com'],
     network: {
@@ -856,6 +964,28 @@
       const categoryId = book.category_id == null ? '' : String(book.category_id);
       const category = collapse((book.category && book.category.name) || CATEGORY_NAMES[categoryId] || '');
       const description = String(book.synopsis || (book.content && book.content.synopsis) || '').trim();
+      let isFavorited = null;
+      let favoriteFolderId = null;
+      try {
+        const hasAuth = Boolean(await this.store.get(AUTH_ACCESS_KEY)) ||
+          Boolean(await this.store.get(AUTH_REFRESH_KEY));
+        if (hasAuth) {
+          const stateRes = await authRequest(
+            this,
+            'get',
+            '/bookshelf/books/' + internalId + '/state',
+            { timeout: 10000 },
+            { retryOn401: true }
+          );
+          if (isOk(stateRes.res) && stateRes.json && stateRes.json.data) {
+            const st = stateRes.json.data;
+            isFavorited = st.in_bookshelf === true;
+            if (isFavorited && st.shelf && st.shelf.group_id != null) {
+              favoriteFolderId = String(st.shelf.group_id);
+            }
+          }
+        }
+      } catch (_) {}
 
       return {
         id: String(book.book_no != null ? book.book_no : bookNo),
@@ -882,6 +1012,8 @@
         singleChapterId: null,
         views: Number(book.view_count) || 0,
         favorites: Number(book.favorite_count) || 0,
+        isFavorited,
+        favoriteFolderId,
       };
     },
 
@@ -895,6 +1027,156 @@
       cid = chapterNoOf(cid);
       const result = await getChapterData(this, cid);
       return parseChapter(result, cid);
+    },
+
+    async checkAccount() {
+      const access = String((await this.store.get(AUTH_ACCESS_KEY)) || '').trim();
+      const refresh = String((await this.store.get(AUTH_REFRESH_KEY)) || '').trim();
+      if (!access && !refresh) return { loggedIn: false };
+      let result;
+      try {
+        result = await authRequest(this, 'get', '/users/me', { timeout: 12000 }, { retryOn401: true });
+      } catch (err) {
+        if (err && err.code === 'LOGIN_REQUIRED') return { loggedIn: false };
+        throw err;
+      }
+      if (result.res.status === 401) return { loggedIn: false };
+      if (!isOk(result.res)) throw apiError(result, '账号状态查询失败');
+      const data = result.json && result.json.data ? result.json.data : result.json;
+      const username = collapse(
+        (data && (data.nickname || data.username || data.display_name || data.email)) || '已登录'
+      );
+      return { loggedIn: true, username };
+    },
+
+    async logout() {
+      const refresh = String((await this.store.get(AUTH_REFRESH_KEY)) || '').trim();
+      const access = String((await this.store.get(AUTH_ACCESS_KEY)) || '').trim();
+      if (refresh) {
+        try {
+          const headers = { 'Content-Type': 'application/json; charset=utf-8' };
+          if (access) headers.Authorization = 'Bearer ' + access;
+          await request(this, 'post', '/auth/logout', {
+            headers,
+            body: { refresh_token: refresh },
+            timeout: 10000,
+          });
+        } catch (_) {}
+      }
+      await clearAuthTokens(this);
+      return { ok: true };
+    },
+
+    async favoriteFolders() {
+      const result = await authRequest(
+        this,
+        'get',
+        '/bookshelf/groups',
+        { timeout: 15000 },
+        { retryOn401: true }
+      );
+      if (result.res.status === 401) {
+        throw Jmlis.error('LOGIN_REQUIRED', '请先登录爱丽丝书屋账号');
+      }
+      if (!isOk(result.res)) throw apiError(result, '书架分组加载失败');
+      const data = result.json && result.json.data;
+      if (!Array.isArray(data)) return [];
+      const out = [];
+      for (const g of data) {
+        if (!g || g.id == null) continue;
+        const rawCount = g.book_count != null ? g.book_count : g.count;
+        const parsedCount = Number(rawCount);
+        const item = {
+          id: String(g.id),
+          name: collapse(g.name) || String(g.id),
+        };
+        if (rawCount !== undefined && rawCount !== null && Number.isFinite(parsedCount)) {
+          item.count = parsedCount;
+        }
+        out.push(item);
+      }
+      return out;
+    },
+
+    async favorites(req = {}) {
+      const page = Math.max(1, Math.floor(Number(req && req.page) || 1));
+      const folder = req && req.folder != null ? String(req.folder).trim() : '';
+      const params = { page, page_size: PAGE_SIZE };
+      if (folder && /^\d+$/.test(folder)) params.group_id = folder;
+      const result = await authRequest(
+        this,
+        'get',
+        '/bookshelf',
+        { params, timeout: 20000 },
+        { retryOn401: true }
+      );
+      if (result.res.status === 401) {
+        throw Jmlis.error('LOGIN_REQUIRED', '请先登录爱丽丝书屋账号');
+      }
+      if (!isOk(result.res)) throw apiError(result, '原站书架加载失败');
+      const data = result.json && result.json.data;
+      if (!data || !Array.isArray(data.items)) {
+        throw Jmlis.error('PARSE', '书架数据无效');
+      }
+      const items = data.items
+        .filter((it) => it && it.book_state !== 'deleted')
+        .map(normalizeBook)
+        .filter(Boolean);
+      const pag = data.pagination && typeof data.pagination === 'object' ? data.pagination : {};
+      const currentPage = Number(pag.current_page) || page;
+      const totalPages = Number(pag.total_pages);
+      const out = {
+        items,
+        page: currentPage,
+        hasNext: Number.isFinite(totalPages) && totalPages > 0 ? currentPage < totalPages : false,
+      };
+      if (Number.isFinite(totalPages) && totalPages > 0) out.totalPages = totalPages;
+      return out;
+    },
+
+    async interaction(workId, req = {}) {
+      if (!req || req.type !== 'favorite') {
+        throw Jmlis.error('UNSUPPORTED', '暂不支持该互动操作');
+      }
+      const bookNo = bookNoOf(workId);
+      const resolved = await request(this, 'get', '/books/by-no/' + encodeURIComponent(bookNo));
+      if (resolved.res.status === 404 || (resolved.json && resolved.json.code === 404)) {
+        throw Jmlis.error('NOT_FOUND', '作品不存在');
+      }
+      if (!isOk(resolved.res)) throw apiError(resolved, '作品信息加载失败');
+      const ids = resolved.json && resolved.json.data;
+      const internalId = ids && ids.id != null ? String(ids.id) : '';
+      if (!/^\d{1,12}$/.test(internalId)) throw Jmlis.error('NOT_FOUND', '作品不存在');
+
+      if (req.value === true) {
+        const folder = req.folder != null ? String(req.folder).trim() : '';
+        const body = folder && /^\d+$/.test(folder) ? { group_id: Number(folder) } : {};
+        const res = await authRequest(
+          this,
+          'post',
+          '/bookshelf/books/' + internalId,
+          { body, timeout: 15000 },
+          { retryOn401: false }
+        );
+        if (res.res.status === 401) {
+          throw Jmlis.error('LOGIN_REQUIRED', '登录已过期，请重新登录爱丽丝书屋账号');
+        }
+        if (!isOk(res.res)) throw apiError(res, '加入原站书架失败');
+        return { ok: true, favorited: true };
+      }
+
+      const res = await authRequest(
+        this,
+        'delete',
+        '/bookshelf/books/' + internalId,
+        { timeout: 15000 },
+        { retryOn401: false }
+      );
+      if (res.res.status === 401) {
+        throw Jmlis.error('LOGIN_REQUIRED', '登录已过期，请重新登录爱丽丝书屋账号');
+      }
+      if (!isOk(res.res)) throw apiError(res, '移出原站书架失败');
+      return { ok: true, favorited: false };
     },
   });
 })();

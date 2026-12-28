@@ -77,14 +77,16 @@
 
     const seen = new Set();
     const items = [];
-    const selector = 'div[class^="horizontal-card"], div[class^="video-item-container"], .playlist-hover-wrap[data-href], a[href*="watch?"]';
+    const selector = 'div[class^="horizontal-card"], div[class^="video-item-container"], .playlist-hover-wrap[data-href], a.playlist-show-links[href*="watch?"], a[href*="watch?"]';
     for (const card of doc.select(selector)) {
-      const nestedLink = card.selectFirst('a[href*="watch?"]');
+      const nestedLink = card.selectFirst('a.playlist-show-links[href*="watch?"], a[href*="watch?"]');
       const href = card.attr('data-href') || card.attr('href') || (nestedLink ? nestedLink.attr('href') : '');
       const id = watchId(href);
       if (!id || seen.has(id)) continue;
 
-      const img = card.selectFirst('img.main-thumb, img[class^="main-thumb"]') || card.selectFirst('img');
+      const imgs = card.select('img');
+      const img = card.selectFirst('img.main-thumb, img[class^="main-thumb"]') ||
+        (playlist && imgs.length > 1 ? imgs[1] : imgs[0]);
       if (!img) continue;
 
       let cover = '';
@@ -186,13 +188,28 @@
       }));
   }
 
-  async function getDoc(ctx, path, params = {}) {
+  function isChallengeHtml(body) {
+    const s = String(body || '');
+    return /just a moment|cf-browser-verification|challenge-running/i.test(s);
+  }
+
+  async function getDoc(ctx, path, params = {}, opts = {}) {
     const res = await ctx.http.get(`${BASE}${path}`, { params });
+    const body = String(res.body || '');
+    if (res.status === 403 && isChallengeHtml(body)) {
+      throw Jmlis.error('CLOUDFLARE', '需要完成 Cloudflare 安全验证');
+    }
+    if (res.status === 401 || (opts.requireAuth && /\/login(?:[?#]|$)/i.test(String(res.url || '')))) {
+      throw Jmlis.error('LOGIN_REQUIRED', '请先登录 Hanime1 账号');
+    }
     if (res.status === 404) throw Jmlis.error('NOT_FOUND', '影片不存在');
     if (res.status < 200 || res.status >= 300) {
       throw Jmlis.error('HTTP', `Hanime1 返回 HTTP ${res.status}`, { statusCode: res.status });
     }
-    return Jmlis.html.parse(res.body);
+    if (opts.requireAuth && /action=["'][^"']*\/login["']/i.test(body)) {
+      throw Jmlis.error('LOGIN_REQUIRED', '请先登录 Hanime1 账号');
+    }
+    return Jmlis.html.parse(body);
   }
 
   async function searchPage(ctx, params, page) {
@@ -226,18 +243,26 @@
     apiVersion: 1,
     key: 'hanime1',
     name: 'Hanime1',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'anime',
     language: 'zh',
     color: '#E5355F',
-    description: '里番、泡面番与 3D 动画，支持多清晰度在线播放（需过盾）',
+    description: '里番、泡面番与 3D 动画，支持多清晰度在线播放、喜欢/稍后观看与播放清单（需过盾）',
     homepage: BASE,
     domains: ['hanime1.me'],
     network: { mode: 'browser', origin: BASE, vpnHint: true },
     media: { mode: 'native', scope: 'session', origin: BASE },
     imageHeaders: { Referer: `${BASE}/` },
+    account: {
+      type: 'cookies',
+      title: '站点账号（登录后可访问喜欢、稍后观看与播放清单）',
+      required: false,
+      loginUrl: `${BASE}/login`,
+      cookieUrl: `${BASE}/`,
+      requiredCookies: [],
+    },
     linkPatterns: ['hanime1\\.(?:me|com)/watch\\?v=(\\d+)'],
     idPattern: '^(\\d{1,8})$',
     settings: [
@@ -369,6 +394,13 @@
         .slice(0, 24);
 
       const artist = artistEl ? Jmlis.utils.collapseWhitespace(artistEl.text()) : '';
+      const likeUserEl = doc.selectFirst('input[name="like-user-id"]');
+      const likeStatusEl = doc.selectFirst('input[name="like-status"]');
+      const likeUserId = likeUserEl ? String(likeUserEl.attr('value') || '').trim() : '';
+      const likeStatusVal = likeStatusEl ? String(likeStatusEl.attr('value') || '').trim() : '';
+      const isFavorited = likeUserId
+        ? (likeStatusVal === '1' ? true : (likeStatusVal === '0' || likeStatusVal === '' ? false : null))
+        : null;
       return {
         id,
         title,
@@ -386,6 +418,7 @@
         tags: tagItems.length ? [{ namespace: 'tag', label: '标签', tags: tagItems }] : [],
         series,
         related,
+        isFavorited,
       };
     },
 
@@ -417,6 +450,115 @@
       const best = list.find((s) => Number(s.quality) <= preferred) || list[list.length - 1];
       best.preferred = true;
       return list;
+    },
+
+    async checkAccount() {
+      try {
+        await getDoc(this, '/playlists', {}, { requireAuth: true });
+        return { loggedIn: true, username: '已登录' };
+      } catch (err) {
+        if (err && err.code === 'LOGIN_REQUIRED') return { loggedIn: false };
+        throw err;
+      }
+    },
+
+    async favoriteFolders() {
+      const doc = await getDoc(this, '/playlists', {}, { requireAuth: true });
+      const folders = [
+        { id: 'LL', name: '喜欢的影片' },
+        { id: 'WL', name: '稍后观看' },
+      ];
+      const seen = new Set(['LL', 'WL']);
+      for (const el of doc.select('div[class*="single-user-playlist"]')) {
+        const a = el.selectFirst('a[href*="list="]');
+        if (!a) continue;
+        const href = String(a.attr('href') || '');
+        const lm = href.match(/[?&]list=([^&#]+)/);
+        const listCode = lm ? decodeURIComponent(lm[1]).trim() : '';
+        if (!listCode || seen.has(listCode)) continue;
+        const titleEl = el.selectFirst('.card-mobile-title');
+        const name = titleEl ? Jmlis.utils.collapseWhitespace(titleEl.text()) : listCode;
+        const countEl = el.selectFirst('div[style]');
+        const countNum = countEl ? Number(String(countEl.text() || '').trim()) : NaN;
+        const entry = { id: listCode, name };
+        if (Number.isFinite(countNum) && countNum >= 0) entry.count = Math.floor(countNum);
+        seen.add(listCode);
+        folders.push(entry);
+      }
+      return folders;
+    },
+
+    async favorites(req = {}) {
+      const listCode = String((req && req.folder) || '').trim() || 'LL';
+      const page = Math.max(1, Math.floor(Number(req && req.page) || 1));
+      const params = { list: listCode };
+      if (page > 1) params.page = String(page);
+      const doc = await getDoc(this, '/playlist', params, { requireAuth: true });
+      const wrapper = doc.selectFirst('.home-rows-videos-wrapper') || doc;
+      const items = parseCards(wrapper, true);
+      const mp = maxPage(doc);
+      const totalPages = items.length ? Math.max(mp || 1, page) : mp;
+      return {
+        items,
+        page,
+        totalPages,
+        hasNext: Boolean(totalPages && page < totalPages),
+      };
+    },
+
+    async interaction(workId, req = {}) {
+      if (!req || req.type !== 'favorite') {
+        throw Jmlis.error('UNSUPPORTED', '暂不支持该互动操作');
+      }
+      const id = String(workId || '').trim();
+      if (!/^\d{1,8}$/.test(id)) throw Jmlis.error('NOT_FOUND', '影片编号无效');
+      const doc = await getDoc(this, '/watch', { v: id });
+      const tokenEl = doc.selectFirst('input[name="_token"]');
+      const userEl = doc.selectFirst('input[name="like-user-id"]');
+      const csrfToken = tokenEl ? String(tokenEl.attr('value') || '').trim() : '';
+      const userId = userEl ? String(userEl.attr('value') || '').trim() : '';
+      if (!userId) {
+        throw Jmlis.error('LOGIN_REQUIRED', '请先登录 Hanime1 账号');
+      }
+      const folder = req.folder != null ? String(req.folder).trim() : '';
+      const wantFav = Boolean(req.value);
+      const headers = {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Referer': `${BASE}/watch?v=${id}`,
+      };
+      if (csrfToken) headers['X-CSRF-TOKEN'] = csrfToken;
+
+      let res;
+      if (folder && folder !== 'LL') {
+        const body = Jmlis.url.buildQuery({
+          _token: csrfToken,
+          input_id: folder,
+          video_id: id,
+          is_checked: wantFav ? 'true' : 'false',
+          user_id: userId,
+        });
+        res = await this.http.post(`${BASE}/save`, { headers, body, timeout: 15000 });
+      } else {
+        // Hanime1 /like expects like-status='' to add and '1' to remove.
+        const body = Jmlis.url.buildQuery({
+          'like-foreign-id': id,
+          'like-status': wantFav ? '' : '1',
+          '_token': csrfToken,
+          'like-user-id': userId,
+          'like-is-positive': '1',
+        });
+        res = await this.http.post(`${BASE}/like`, { headers, body, timeout: 15000 });
+      }
+      if (res.status === 403 && isChallengeHtml(res.body)) {
+        throw Jmlis.error('CLOUDFLARE', '需要完成 Cloudflare 安全验证');
+      }
+      if (res.status === 401 || /\/login(?:[?#]|$)/i.test(String(res.url || ''))) {
+        throw Jmlis.error('LOGIN_REQUIRED', '登录已过期，请重新登录 Hanime1 账号');
+      }
+      if (res.status < 200 || res.status >= 300) {
+        throw Jmlis.error('HTTP', `操作失败 (HTTP ${res.status})`, { statusCode: res.status });
+      }
+      return { ok: true, favorited: wantFav };
     },
   });
 })();

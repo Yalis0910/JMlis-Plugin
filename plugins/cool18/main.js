@@ -117,7 +117,7 @@
     apiVersion: 1,
     key: 'cool18',
     name: '禁忌书屋',
-    version: '1.0.0',
+    version: '1.0.1',
     minAppVersion: '3.0.0',
     type: 'novel',
     category: 'novel',
@@ -355,6 +355,23 @@
         total: selected.length,
         hasNext: offset + COMMENT_PAGE_SIZE < selected.length,
       };
+    },
+
+    async checkAccount() {
+      const res = await this.http.get(`${HOME}/home/index.php`);
+      this.http.ensureOk(res);
+      const html = String(res.body || '');
+      if (/action=["']index\.php\?action=login["']|<title>\s*用户登录\s*<\/title>/i.test(html)) {
+        return { loggedIn: false };
+      }
+      const userMatch = html.match(/username=([^&"'\s]+)/i);
+      let username = '已登录';
+      if (userMatch && userMatch[1]) {
+        try {
+          username = decodeURIComponent(userMatch[1]).trim() || '已登录';
+        } catch (_) {}
+      }
+      return { loggedIn: true, username };
     },
   });
 })();

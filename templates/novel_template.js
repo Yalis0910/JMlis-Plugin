@@ -104,6 +104,9 @@
         chapters: null,
         singleChapterId: id,
         tags: [],
+        // 可选：回显原站收藏状态与所属收藏夹
+        // isFavorited: null,
+        // favoriteFolderId: null,
       };
     },
 
@@ -125,5 +128,39 @@
         paragraphs,
       };
     },
+
+    // ===== 可选：原站账号、书架与收藏互动（实现后客户端会自动点亮对应入口） =====
+    // async checkAccount() {
+    //   // 若使用 JWT，可通过 this.store.get('__auth_access_token') 读取加密凭据
+    //   // 未登录返回 { loggedIn: false }；已登录返回 { loggedIn: true, username: '昵称' }
+    //   return { loggedIn: false };
+    // },
+    //
+    // async logout() {
+    //   // 客户端退出时会自动清空 Cookie 与全部 __auth_* 安全存储键
+    //   await this.store.remove('__auth_access_token');
+    //   await this.store.remove('__auth_refresh_token');
+    //   return { ok: true };
+    // },
+    //
+    // async favoriteFolders() {
+    //   // 未登录请抛出：throw Jmlis.error('LOGIN_REQUIRED', '请先登录站点账号');
+    //   return [{ id: 'default', name: '默认书架', count: 0 }];
+    // },
+    //
+    // async favorites(req = {}) {
+    //   const page = Math.max(1, Number(req.page) || 1);
+    //   // const folder = req.folder || '';
+    //   // const cursor = req.cursor || '';
+    //   return { items: [], page, hasNext: false }; // 可选 totalPages, cursor
+    // },
+    //
+    // async interaction(workId, req = {}) {
+    //   // 写操作请勿自行盲目重试；未登录抛出 LOGIN_REQUIRED
+    //   if (!req || req.type !== 'favorite') {
+    //     throw Jmlis.error('UNSUPPORTED', '暂不支持该互动操作');
+    //   }
+    //   return { ok: true, favorited: Boolean(req.value) };
+    // },
   });
 })();
