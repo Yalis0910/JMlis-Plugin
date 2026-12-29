@@ -278,6 +278,70 @@
     }
   }
 
+  function stripHtmlText(html) {
+    return String(html || '')
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function parseFavResponse(body) {
+    const raw = String(body || '').trim();
+    let parsed = null;
+    try { parsed = JSON.parse(raw); } catch (_) {}
+    if (parsed && typeof parsed === 'object') {
+      return {
+        ret: parsed.ret === true ? true : (parsed.ret === false ? false : null),
+        message: stripHtmlText(parsed.html != null ? parsed.html : ''),
+      };
+    }
+    const message = stripHtmlText(raw);
+    return { ret: /成功/.test(message) ? true : null, message };
+  }
+
+  function favErrorFromMessage(message, fallback) {
+    const text = String(message || '').trim();
+    if (/需要登[錄录]|沒有權限|没有权限|登[錄录]/.test(text)) {
+      return Jmlis.error('LOGIN_REQUIRED', '请先登录绅士漫画账号');
+    }
+    return Jmlis.error('HTTP', text || fallback);
+  }
+
+  function parseSlideFavInfo(body) {
+    const text = String(body || '');
+    const info = { logged: false, fav: false, folders: [] };
+    const cfgMatch = text.match(/window\.mReader\.cfg\s*=\s*\{([\s\S]*?)\}\s*;/);
+    if (cfgMatch) {
+      const src = cfgMatch[1];
+      const loggedMatch = src.match(/\blogged\s*:\s*'?(\d+)/);
+      const favMatch = src.match(/\bfav\s*:\s*'?(\d+)/);
+      info.logged = Boolean(loggedMatch && Number(loggedMatch[1]) === 1);
+      info.fav = info.logged && Boolean(favMatch && Number(favMatch[1]) === 1);
+    }
+    const seen = new Set();
+    const itemRe = /<[^>]*class="[^"]*\brb-item\b[^"]*"[^>]*data-favcid="([^"]+)"[^>]*>[\s\S]*?<\/[a-zA-Z0-9]+>/g;
+    let m;
+    while ((m = itemRe.exec(text))) {
+      const id = String(m[1] || '').trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const name = stripHtmlText(m[0]);
+      info.folders.push({ id, name: name || `收藏夹 ${id}` });
+    }
+    if (!info.folders.length) {
+      const altRe = /data-favcid="([^"]+)"[^>]*>([\s\S]*?)<\/(?:div|li|a|button)>/g;
+      while ((m = altRe.exec(text))) {
+        const id = String(m[1] || '').trim();
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const name = stripHtmlText(m[2]);
+        info.folders.push({ id, name: name || `收藏夹 ${id}` });
+      }
+    }
+    return info;
+  }
+
   function maxPageFromPaginator(doc) {
     let max = 0;
     for (const a of doc.select('.paginator a[href]')) {
@@ -291,7 +355,7 @@
     apiVersion: 1,
     key: 'wnacg',
     name: '绅士漫画',
-    version: '1.1.2',
+    version: '1.1.3',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'doujin',
@@ -626,6 +690,22 @@
       const descEl = doc.selectFirst('.uwconn p');
       const uploaderEl = doc.selectFirst('.uwuinfo a[href*="albums-user"]');
 
+      let isFavorited = null;
+      let favoriteFolderId = null;
+      try {
+        const slideRes = await this.http.get(`${origin}/photos-slide-aid-${id}.html`, {
+          timeout: 8000,
+          headers: { Referer: `${origin}/photos-index-aid-${id}.html` },
+        });
+        if (slideRes && slideRes.status >= 200 && slideRes.status < 300) {
+          const info = parseSlideFavInfo(String(slideRes.body || ''));
+          isFavorited = info.fav;
+          if (info.fav && info.folders.length === 1) {
+            favoriteFolderId = info.folders[0].id;
+          }
+        }
+      } catch (_) {}
+
       return {
         id,
         title: heading ? heading.text() : id,
@@ -640,6 +720,8 @@
         description: descEl ? descEl.text().replace(/^簡介：/, '').trim() : '',
         uploader: uploaderEl ? uploaderEl.text() : '',
         tags,
+        isFavorited,
+        favoriteFolderId,
       };
     },
 
@@ -795,18 +877,33 @@
     },
 
     async favoriteFolders() {
-      return this.request('/users-addfav-id-210814.html', async (body, origin, resUrl) => {
-        assertLoggedIn(body, resUrl);
-        const doc = await Jmlis.html.parse(body);
-        const folders = [];
-        for (const opt of doc.select('select option')) {
-          const val = String(opt.attr('value') || '').trim();
-          const name = Jmlis.utils.collapseWhitespace(opt.text());
-          if (!val || !name) continue;
-          folders.push({ id: val, name });
+      const candidates = this._candidateOrigins(true);
+      let lastError = null;
+      let checkedAny = false;
+      for (const origin of candidates) {
+        if (!(await this._hasCookiesFor(origin))) continue;
+        checkedAny = true;
+        try {
+          const res = await this.http.get(`${origin}/photos-slide-aid-210814.html`, {
+            timeout: 6000,
+            retries: 1,
+            headers: { Referer: `${origin}/` },
+          });
+          this.http.ensureOk(res);
+          const body = String(res.body || '');
+          const info = parseSlideFavInfo(body);
+          if (!info.logged) throw Jmlis.error('LOGIN_REQUIRED', '请先登录绅士漫画账号');
+          this.origins = [origin, ...(this.origins || ORIGINS).filter((o) => o !== origin)];
+          try { await this.store.set('origin', origin); } catch (_) {}
+          return info.folders;
+        } catch (err) {
+          if (err && err.code === 'LOGIN_REQUIRED') { lastError = err; continue; }
+          lastError = err;
         }
-        return folders;
-      }, { auth: true });
+      }
+      if (lastError) throw lastError;
+      if (!checkedAny) throw Jmlis.error('LOGIN_REQUIRED', '请先登录绅士漫画账号');
+      return [];
     },
 
     async favorites(req = {}) {
@@ -865,14 +962,34 @@
       if (req.value === true) {
         let favcId = req.folder != null ? String(req.folder).trim() : '';
         if (!favcId) {
-          const folders = await this.favoriteFolders();
-          favcId = folders.length > 0 ? folders[0].id : '0';
+          let folders = [];
+          try { folders = await this.favoriteFolders(); } catch (err) {
+            if (err && err.code === 'LOGIN_REQUIRED') throw err;
+          }
+          if (!folders.length) {
+            return {
+              ok: false,
+              message: '原站没有可用书架，请先在绅士漫画原站创建一个书架后再收藏',
+            };
+          }
+          favcId = folders[0].id;
         }
         return this.request(
           `/users-save_fav-id-${aid}.html`,
           async (body, origin, resUrl) => {
-            assertLoggedIn(body, resUrl);
-            return { ok: true, favorited: true };
+            const resUrlStr = String(resUrl || '');
+            if (/users-login/i.test(resUrlStr) || /id=["']login_form["']/.test(body)) {
+              throw Jmlis.error('LOGIN_REQUIRED', '请先登录绅士漫画账号');
+            }
+            const out = parseFavResponse(body);
+            if (out.ret === true) {
+              const map = await this._ensureFavIdMap();
+              delete map[aid];
+              await this._saveFavIdMap(map);
+              return { ok: true, favorited: true };
+            }
+            if (out.ret === false) throw favErrorFromMessage(out.message, '加入原站书架失败');
+            throw Jmlis.error('PARSE', out.message || '站点返回了无效结果');
           },
           {
             method: 'post',
@@ -883,27 +1000,21 @@
         );
       }
 
-      const favMap = await this._ensureFavIdMap();
-      let favId = favMap[aid];
-      if (!favId) {
-        await this.favorites({ page: 1 });
-        const refreshed = await this._ensureFavIdMap();
-        favId = refreshed[aid];
-      }
-      if (!favId) {
-        return {
-          ok: false,
-          message: '未在原站书架首页找到该作品的收藏记录，请先在原站收藏列表中浏览定位后再取消',
-        };
-      }
       return this.request(
-        `/users-fav_del-id-${favId}.html?ajax=true&_t=${Math.random()}`,
+        `/users-fav_del-aid-${aid}.html?ajax=true`,
         async (body, origin, resUrl) => {
-          assertLoggedIn(body, resUrl);
-          const map = await this._ensureFavIdMap();
-          delete map[aid];
-          await this._saveFavIdMap(map);
-          return { ok: true, favorited: false };
+          const resUrlStr = String(resUrl || '');
+          if (/users-login/i.test(resUrlStr) || /id=["']login_form["']/.test(body)) {
+            throw Jmlis.error('LOGIN_REQUIRED', '请先登录绅士漫画账号');
+          }
+          const out = parseFavResponse(body);
+          if (out.ret === true) {
+            const map = await this._ensureFavIdMap();
+            delete map[aid];
+            await this._saveFavIdMap(map);
+            return { ok: true, favorited: false };
+          }
+          throw favErrorFromMessage(out.message, '取消原站收藏失败');
         },
         { auth: true }
       );

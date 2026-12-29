@@ -4,7 +4,7 @@
   "name": "JMlis 插件仓库",
   "description": "JMlis 漫画、小说与视频扩展插件仓库（支持在线订阅、校验与更新）",
   "homepage": "https://github.com/Yalis0910/JMlis-Plugin",
-  "updatedAt": "2026-12-29T02:44:33.518Z",
+  "updatedAt": "2026-12-29T06:09:58.303Z",
   "plugins": [
     {
       "key": "alicesw",
@@ -66,7 +66,7 @@
     {
       "key": "wnacg",
       "name": "绅士漫画",
-      "version": "1.1.2",
+      "version": "1.1.3",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "comic",
@@ -74,7 +74,7 @@
       "language": "multi",
       "description": "汉化漫画与图集，支持 18 分类、多话合集、自动切换线路与原站书架收藏",
       "file": "plugins/wnacg/main.js",
-      "sha256": "c3a0b3e1f352ba6033d6393b4483124c71e8b00c4cb268e3301c109bcef89cad",
+      "sha256": "56e140c39060e36aafbd7ffb88a2017d0889e1722e3630ebb933bcd3e1b08995",
       "domains": [
         "wnacg.com",
         "wnacg.ru",
