@@ -6,6 +6,7 @@
     'https://www.wnacg.com',
     'https://www.wnacg.ru',
   ];
+  const LOGIN_ORIGIN = 'https://www.wnacg.com';
   const PUBLISH_PAGES = ['https://wnacg01.link/', 'https://wnacg02.link/'];
   const CATEGORIES = [
     { value: '5', label: '同人志' },
@@ -290,7 +291,7 @@
     apiVersion: 1,
     key: 'wnacg',
     name: '绅士漫画',
-    version: '1.1.1',
+    version: '1.1.2',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'doujin',
@@ -436,6 +437,23 @@
       return this.originRefresh;
     },
 
+    async _hasCookiesFor(origin) {
+      try {
+        if (!this.cookies || typeof this.cookies.get !== 'function') return true;
+        const header = await this.cookies.get(origin + '/');
+        return Boolean(header && String(header).trim());
+      } catch (_) {
+        return true;
+      }
+    },
+
+    _candidateOrigins(preferLogin) {
+      const base = preferLogin
+        ? [LOGIN_ORIGIN, ...(this.origins || ORIGINS), ...ORIGINS]
+        : [...(this.origins || ORIGINS)];
+      return base.filter((origin, index, list) => origin && list.indexOf(origin) === index);
+    },
+
     async request(path, parse, reqOpts) {
       if (!String(path).startsWith('/') || String(path).startsWith('//')) {
         throw Jmlis.error('PARSE', '站点返回了无效结果');
@@ -443,17 +461,21 @@
       const options = reqOpts && typeof reqOpts === 'object' ? reqOpts : {};
       const method = String(options.method || 'get').toLowerCase();
       const isWrite = method !== 'get' && method !== 'head';
+      const isAuth = Boolean(options.auth);
       const tried = new Set();
       let lastError = null;
-      const maxRounds = isWrite ? 1 : 2;
+      let loginError = null;
+      const maxRounds = (isWrite || isAuth) ? 1 : 2;
       for (let round = 0; round < maxRounds; round++) {
-        const snapshot = [...(this.origins || ORIGINS)];
+        const snapshot = this._candidateOrigins(isAuth);
         for (const origin of snapshot) {
           if (tried.has(origin)) continue;
           tried.add(origin);
+          if (isAuth && !(await this._hasCookiesFor(origin))) continue;
           try {
             const headers = Object.assign({ Referer: origin + '/' }, options.headers || {});
             const httpOpts = { timeout: 12000, headers };
+            if (isAuth && !isWrite) httpOpts.retries = 1;
             if (options.body !== undefined) httpOpts.body = options.body;
             const res = await this.http[method](origin + path, httpOpts);
             this.http.ensureOk(res);
@@ -465,13 +487,21 @@
             await this.store.set('origin', origin);
             return value;
           } catch (err) {
-            if (err && err.code === 'LOGIN_REQUIRED') throw err;
+            if (err && err.code === 'LOGIN_REQUIRED') {
+              if (!isAuth) throw err;
+              loginError = err;
+              continue;
+            }
             lastError = err;
             if (isWrite) throw err;
           }
         }
-        if (round === 0 && !isWrite) await this.refreshOrigins();
+        if (round === 0 && !isWrite && !isAuth) await this.refreshOrigins();
       }
+      if (isAuth && !lastError) {
+        throw loginError || Jmlis.error('LOGIN_REQUIRED', '请先登录绅士漫画账号');
+      }
+      if (loginError) throw loginError;
       throw lastError || Jmlis.error('NETWORK', '全部镜像节点不可用');
     },
 
@@ -725,18 +755,43 @@
     },
 
     async checkAccount() {
-      try {
-        return await this.request('/users-users_fav.html', async (body, origin, resUrl) => {
+      const candidates = this._candidateOrigins(true);
+      const started = Date.now();
+      let lastError = null;
+      let sawGuest = false;
+      let checkedAny = false;
+      for (const origin of candidates) {
+        if (Date.now() - started > 10000) break;
+        if (!(await this._hasCookiesFor(origin))) continue;
+        checkedAny = true;
+        try {
+          const res = await this.http.get(origin + '/users-users_fav.html', {
+            timeout: 3500,
+            retries: 1,
+            headers: { Referer: origin + '/' },
+          });
+          this.http.ensureOk(res);
+          const resUrl = res.url || origin;
+          if (!originOf(resUrl)) throw Jmlis.error('PARSE', '镜像跳转异常');
+          const body = String(res.body || '');
           assertLoggedIn(body, resUrl);
           const doc = await Jmlis.html.parse(body);
           const nameEl = doc.selectFirst('.user_name, #settings_person a[href*="users"]');
           const username = nameEl ? Jmlis.utils.collapseWhitespace(nameEl.text()) : '';
+          this.origins = [origin, ...(this.origins || ORIGINS).filter((o) => o !== origin)];
+          try { await this.store.set('origin', origin); } catch (_) {}
           return { loggedIn: true, username: username || '已登录' };
-        });
-      } catch (err) {
-        if (err && err.code === 'LOGIN_REQUIRED') return { loggedIn: false };
-        throw err;
+        } catch (err) {
+          if (err && err.code === 'LOGIN_REQUIRED') {
+            sawGuest = true;
+            continue;
+          }
+          lastError = err;
+        }
       }
+      if (!checkedAny) return { loggedIn: false };
+      if (lastError && !sawGuest) throw lastError;
+      return { loggedIn: false };
     },
 
     async favoriteFolders() {
@@ -751,7 +806,7 @@
           folders.push({ id: val, name });
         }
         return folders;
-      });
+      }, { auth: true });
     },
 
     async favorites(req = {}) {
@@ -799,7 +854,7 @@
         };
         if (totalPages) out.totalPages = totalPages;
         return out;
-      });
+      }, { auth: true });
     },
 
     async interaction(workId, req = {}) {
@@ -821,6 +876,7 @@
           },
           {
             method: 'post',
+            auth: true,
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: `favc_id=${encodeURIComponent(favcId)}`,
           }
@@ -848,7 +904,8 @@
           delete map[aid];
           await this._saveFavIdMap(map);
           return { ok: true, favorited: false };
-        }
+        },
+        { auth: true }
       );
     },
   });
