@@ -4,8 +4,34 @@
   "name": "JMlis 插件仓库",
   "description": "JMlis 漫画、小说与视频扩展插件仓库（支持在线订阅、校验与更新）",
   "homepage": "https://github.com/Yalis0910/JMlis-Plugin",
-  "updatedAt": "2026-12-29T06:09:58.303Z",
+  "updatedAt": "2026-12-29T07:58:41.751Z",
   "plugins": [
+    {
+      "key": "acfan",
+      "name": "ACFAN",
+      "version": "1.0.0",
+      "minAppVersion": "3.1.0",
+      "maxAppVersion": null,
+      "type": "mixed",
+      "mediaTypes": [
+        "comic",
+        "video"
+      ],
+      "category": "doujin",
+      "language": "zh",
+      "description": "ACFAN 漫画、里番动漫与视频源，支持多标签筛选、全文搜索、漫画章节阅读、HLS 在线播放、相关推荐与评论",
+      "file": "plugins/acfan/main.js",
+      "sha256": "e729fe315bd4db21b1da5c3d3bec441d7e683ca88d10f22a2f62ba3b8f57b537",
+      "domains": [
+        "acpcssr.jqfvntoo.work",
+        "acfan1.730nun1l.work",
+        "acfan.com",
+        "43urh.sy29wrn1.work"
+      ],
+      "networkMode": "native",
+      "vpnHint": true,
+      "accountType": null
+    },
     {
       "key": "alicesw",
       "name": "爱丽丝书屋",
@@ -39,6 +65,29 @@
       "sha256": "2f275f710d25526f7aa831d2aedb901d722f3c8a98e46ae2706f94dbf42cc739",
       "domains": [
         "www.cool18.com"
+      ],
+      "networkMode": "native",
+      "vpnHint": true,
+      "accountType": "cookies"
+    },
+    {
+      "key": "ehentai",
+      "name": "E-Hentai",
+      "version": "1.0.1",
+      "minAppVersion": "3.0.0",
+      "maxAppVersion": null,
+      "type": "comic",
+      "category": "doujin",
+      "language": "multi",
+      "description": "历史最悠久的画廊站，标签体系完善；登录后可切换里站 ExHentai，支持排行榜、标签搜索、原图解析、评论与收藏",
+      "file": "plugins/ehentai/main.js",
+      "sha256": "a4307196563f3f90675845a56ef93c751a9a5eed3b21ab60d66a2ee07a3a0dc3",
+      "domains": [
+        "e-hentai.org",
+        "exhentai.org",
+        "api.e-hentai.org",
+        "forums.e-hentai.org",
+        "ehgt.org"
       ],
       "networkMode": "native",
       "vpnHint": true,

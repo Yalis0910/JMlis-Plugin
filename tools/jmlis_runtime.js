@@ -13,7 +13,8 @@
   'use strict';
 
   var API_VERSION = 1;
-  var VALID_TYPES = { comic: true, novel: true, video: true };
+  var CONCRETE_TYPES = { comic: true, novel: true, video: true };
+  var VALID_TYPES = { comic: true, novel: true, video: true, mixed: true };
   var KEY_RE = /^[a-z0-9][a-z0-9_-]{1,31}$/;
   var RESERVED_KEYS = {
     jm: true,
@@ -64,7 +65,12 @@
     var err = new Error(String(message || normalized));
     err.name = 'PluginError';
     err.code = normalized;
-    if (extra !== undefined) err.extra = extra;
+    if (extra !== undefined) {
+      err.extra = extra;
+      if (extra && typeof extra === 'object' && extra.statusCode !== undefined && Number.isFinite(Number(extra.statusCode))) {
+        err.statusCode = Number(extra.statusCode);
+      }
+    }
     return err;
   }
 
@@ -153,6 +159,7 @@
   // ===== Minimal RFC3986 URL / URLSearchParams polyfill (for QuickJS) =====
   function MiniURLSearchParams(init) {
     this._pairs = [];
+    this._onMutate = null;
     if (!init) return;
     if (typeof init === 'string') {
       var s = init.charAt(0) === '?' ? init.slice(1) : init;
@@ -201,9 +208,17 @@
     }
     if (!replaced) next.push([key, val]);
     this._pairs = next;
+    if (typeof this._onMutate === 'function') this._onMutate();
   };
   MiniURLSearchParams.prototype.append = function (k, v) {
     this._pairs.push([String(k), String(v)]);
+    if (typeof this._onMutate === 'function') this._onMutate();
+  };
+  MiniURLSearchParams.prototype.delete = function (k) {
+    var key = String(k);
+    var before = this._pairs.length;
+    this._pairs = this._pairs.filter(function (p) { return p[0] !== key; });
+    if (this._pairs.length !== before && typeof this._onMutate === 'function') this._onMutate();
   };
   MiniURLSearchParams.prototype.has = function (k) {
     return this.get(k) !== null;
@@ -228,7 +243,6 @@
     var out = [];
     for (var i = 0; i < segs.length; i++) {
       var seg = segs[i];
-      if (seg === '' && i > 0 && i < segs.length - 1) continue;
       if (seg === '.') {
         if (i === segs.length - 1) out.push('');
         continue;
@@ -251,11 +265,18 @@
     if (base !== undefined && base !== null && String(base) !== '') {
       parsedBase = base instanceof MiniURL ? base : new MiniURL(String(base));
     }
+    var normalizedInput = input;
+    if (/^(?:https?|wss?|ftp):\/{3,}[^/?#]/i.test(normalizedInput)) {
+      normalizedInput = normalizedInput.replace(/^(https?|wss?|ftp):\/+/i, '$1://');
+    } else if (normalizedInput.slice(0, 2) === '//') {
+      var stripped = normalizedInput.replace(/^\/+/, '');
+      normalizedInput = stripped ? ('//' + stripped) : normalizedInput;
+    }
     var absRe = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/;
-    var m = input.match(absRe);
-    if (!m && input.slice(0, 2) === '//') {
+    var m = normalizedInput.match(absRe);
+    if (!m && normalizedInput.slice(0, 2) === '//') {
       if (!parsedBase) throw new TypeError('Invalid URL: ' + input);
-      m = (parsedBase.protocol + input).match(absRe);
+      m = (parsedBase.protocol + normalizedInput).match(absRe);
     }
     if (m) {
       this.protocol = m[1].toLowerCase() + ':';
@@ -294,7 +315,11 @@
       this.host = this.port ? (this.hostname + ':' + this.port) : this.hostname;
       this.origin = this.protocol + '//' + this.host;
       this.pathname = m[3] ? resolvePath('/', m[3]) : '/';
-      this._searchParams = new MiniURLSearchParams(m[4] && m[4] !== '?' ? m[4] : '');
+      this._rawSearch = (m[4] && m[4] !== '?') ? m[4] : '';
+      this._paramsDirty = false;
+      this._searchParams = new MiniURLSearchParams(this._rawSearch);
+      var selfAbs = this;
+      this._searchParams._onMutate = function () { selfAbs._paramsDirty = true; };
       this.hash = m[5] && m[5] !== '#' ? m[5] : '';
     } else if (parsedBase) {
       var rm = input.match(/^([^?#]*)(\?[^#]*)?(#.*)?$/);
@@ -309,13 +334,15 @@
       var relPath = rm[1] || '';
       if (!relPath) {
         this.pathname = parsedBase.pathname;
-        this._searchParams = new MiniURLSearchParams(
-          rm[2] !== undefined ? (rm[2] === '?' ? '' : rm[2]) : parsedBase.search
-        );
+        this._rawSearch = rm[2] !== undefined ? (rm[2] === '?' ? '' : rm[2]) : parsedBase.search;
       } else {
         this.pathname = resolvePath(parsedBase.pathname, relPath);
-        this._searchParams = new MiniURLSearchParams(rm[2] && rm[2] !== '?' ? rm[2] : '');
+        this._rawSearch = (rm[2] && rm[2] !== '?') ? rm[2] : '';
       }
+      this._paramsDirty = false;
+      this._searchParams = new MiniURLSearchParams(this._rawSearch);
+      var selfRel = this;
+      this._searchParams._onMutate = function () { selfRel._paramsDirty = true; };
       this.hash = rm[3] && rm[3] !== '#' ? rm[3] : '';
     } else {
       throw new TypeError('Invalid URL: ' + input);
@@ -323,16 +350,29 @@
   }
   Object.defineProperty(MiniURL.prototype, 'searchParams', {
     get: function () { return this._searchParams; },
-    set: function (v) { this._searchParams = v instanceof MiniURLSearchParams ? v : new MiniURLSearchParams(v); },
+    set: function (v) {
+      this._searchParams = v instanceof MiniURLSearchParams ? v : new MiniURLSearchParams(v);
+      var self = this;
+      this._searchParams._onMutate = function () { self._paramsDirty = true; };
+      this._paramsDirty = true;
+    },
     enumerable: true
   });
   Object.defineProperty(MiniURL.prototype, 'search', {
     get: function () {
+      if (!this._paramsDirty) {
+        return this._rawSearch || '';
+      }
       var q = this._searchParams ? this._searchParams.toString() : '';
       return q ? ('?' + q) : '';
     },
     set: function (v) {
-      this._searchParams = new MiniURLSearchParams(v);
+      var s = String(v == null ? '' : v);
+      this._rawSearch = (!s || s === '?') ? '' : (s.charAt(0) === '?' ? s : ('?' + s));
+      this._paramsDirty = false;
+      this._searchParams = new MiniURLSearchParams(this._rawSearch);
+      var self = this;
+      this._searchParams._onMutate = function () { self._paramsDirty = true; };
     },
     enumerable: true
   });
@@ -482,7 +522,7 @@
   }
 
   function parseSimpleSelector(sel) {
-    var res = { tag: '', id: '', classes: [], attrs: [], nots: [] };
+    var res = { tag: '', id: '', classes: [], attrs: [], nots: [], pseudos: [] };
     var i = 0;
     while (i < sel.length) {
       var c = sel.charAt(i);
@@ -497,7 +537,19 @@
         while (i < sel.length && /[a-zA-Z0-9_-]/.test(sel.charAt(i))) i++;
         res.classes.push(sel.slice(clStart, i));
       } else if (c === '[') {
-        var rb = sel.indexOf(']', i + 1);
+        var rb = -1;
+        var inQ = '';
+        for (var q = i + 1; q < sel.length; q++) {
+          var ch = sel.charAt(q);
+          if (inQ) {
+            if (ch === inQ && sel.charAt(q - 1) !== '\\') inQ = '';
+          } else if (ch === '"' || ch === "'") {
+            inQ = ch;
+          } else if (ch === ']') {
+            rb = q;
+            break;
+          }
+        }
         if (rb < 0) break;
         var inside = sel.slice(i + 1, rb).trim();
         var am = inside.match(/^([a-zA-Z0-9_:-]+)(?:\s*([*^$|~]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\]]*)))?$/);
@@ -521,17 +573,23 @@
           res.nots.push(sel.slice(i + 5, j - 1).trim());
           i = j;
         } else {
+          var pStart = i + 1;
           i++;
           while (i < sel.length && /[a-zA-Z0-9_-]/.test(sel.charAt(i))) i++;
+          var pName = sel.slice(pStart, i).toLowerCase();
+          var pArg = '';
           if (sel.charAt(i) === '(') {
             var d = 1;
+            var aStart = i + 1;
             i++;
             while (i < sel.length && d > 0) {
               if (sel.charAt(i) === '(') d++;
               else if (sel.charAt(i) === ')') d--;
               i++;
             }
+            pArg = sel.slice(aStart, i - 1).trim();
           }
+          res.pseudos.push({ name: pName, arg: pArg });
         }
       } else if (c === '*') {
         res.tag = '*';
@@ -549,13 +607,28 @@
     return res;
   }
 
-  function matchesSimple(node, parsed) {
+  function matchNth(idx, total, arg) {
+    var s = String(arg || '').replace(/\s+/g, '').toLowerCase();
+    if (s === 'odd') return idx % 2 === 1;
+    if (s === 'even') return idx % 2 === 0;
+    if (/^\d+$/.test(s)) return idx === Number(s);
+    var m = s.match(/^([+-]?\d*)n([+-]\d+)?$/);
+    if (!m) return false;
+    var a = m[1] === '' || m[1] === '+' ? 1 : (m[1] === '-' ? -1 : Number(m[1]));
+    var b = m[2] ? Number(m[2]) : 0;
+    if (a === 0) return idx === b;
+    var diff = idx - b;
+    if (diff % a !== 0) return false;
+    return diff / a >= 0;
+  }
+
+  function matchesSimple(node, parsed, parentNode) {
     if (!node || typeof node === 'string' || !node.t || node.t === '#root') return false;
     if (parsed.tag && parsed.tag !== '*' && node.t !== parsed.tag) return false;
     var attrs = node.a || {};
     if (parsed.id && attrs.id !== parsed.id) return false;
     if (parsed.classes.length) {
-      var clsList = (' ' + String(attrs['class'] || '').trim() + ' ');
+      var clsList = (' ' + String(attrs['class'] || '').replace(/\s+/g, ' ').trim() + ' ');
       for (var i = 0; i < parsed.classes.length; i++) {
         if (clsList.indexOf(' ' + parsed.classes[i] + ' ') < 0) return false;
       }
@@ -576,11 +649,48 @@
       else if (rule.op === '$=') {
         if (expected.length > actual.length || actual.slice(actual.length - expected.length) !== expected) return false;
       } else if (rule.op === '~=') {
-        if ((' ' + actual + ' ').indexOf(' ' + expected + ' ') < 0) return false;
+        if ((' ' + actual.replace(/\s+/g, ' ').trim() + ' ').indexOf(' ' + expected + ' ') < 0) return false;
+      } else if (rule.op === '|=') {
+        if (actual !== expected && actual.indexOf(expected + '-') !== 0) return false;
+      }
+    }
+    if (parsed.pseudos && parsed.pseudos.length) {
+      var elemSibs = null;
+      var elemIdx = -1;
+      function ensureSibs() {
+        if (elemSibs !== null) return;
+        elemSibs = [];
+        var list = (parentNode && parentNode.c) ? parentNode.c : [];
+        for (var si = 0; si < list.length; si++) {
+          var cand = list[si];
+          if (cand && typeof cand !== 'string' && cand.t && cand.t !== '#root') {
+            if (cand === node) elemIdx = elemSibs.length + 1;
+            elemSibs.push(cand);
+          }
+        }
+      }
+      for (var p = 0; p < parsed.pseudos.length; p++) {
+        var ps = parsed.pseudos[p];
+        if (ps.name === 'first-child') {
+          ensureSibs();
+          if (elemIdx !== 1) return false;
+        } else if (ps.name === 'last-child') {
+          ensureSibs();
+          if (elemIdx !== elemSibs.length || elemIdx < 1) return false;
+        } else if (ps.name === 'nth-child') {
+          ensureSibs();
+          if (elemIdx < 1 || !matchNth(elemIdx, elemSibs.length, ps.arg)) return false;
+        } else if (ps.name === 'empty') {
+          if (node.c && node.c.length > 0) return false;
+        } else if (ps.name === 'checked' || ps.name === 'disabled' || ps.name === 'selected') {
+          if (!Object.prototype.hasOwnProperty.call(attrs, ps.name)) return false;
+        } else {
+          return false;
+        }
       }
     }
     for (var k = 0; k < parsed.nots.length; k++) {
-      if (matchesSimple(node, parseSimpleSelector(parsed.nots[k]))) return false;
+      if (matchesSimple(node, parseSimpleSelector(parsed.nots[k]), parentNode)) return false;
     }
     return true;
   }
@@ -588,18 +698,18 @@
   function matchChain(node, parents, chain) {
     if (!chain.length) return false;
     var idx = chain.length - 1;
-    if (!matchesSimple(node, parseSimpleSelector(chain[idx].sel))) return false;
     var pIdx = parents.length - 1;
+    if (!matchesSimple(node, parseSimpleSelector(chain[idx].sel), pIdx >= 0 ? parents[pIdx] : null)) return false;
     while (idx > 0) {
       var comb = chain[idx].comb;
       var target = parseSimpleSelector(chain[idx - 1].sel);
       if (comb === '>') {
-        if (pIdx < 0 || !matchesSimple(parents[pIdx], target)) return false;
+        if (pIdx < 0 || !matchesSimple(parents[pIdx], target, pIdx >= 1 ? parents[pIdx - 1] : null)) return false;
         pIdx--;
       } else {
         var found = false;
         while (pIdx >= 0) {
-          if (matchesSimple(parents[pIdx], target)) {
+          if (matchesSimple(parents[pIdx], target, pIdx >= 1 ? parents[pIdx - 1] : null)) {
             found = true;
             pIdx--;
             break;
@@ -813,6 +923,77 @@
     };
   }
 
+  function hasCapabilityForMediaType(mediaType, caps) {
+    if (mediaType === 'comic') return Boolean(caps.chapter);
+    if (mediaType === 'novel') return Boolean(caps.textChapter);
+    if (mediaType === 'video') return Boolean(caps.videos || caps.webVideo);
+    return false;
+  }
+
+  function resolveRegisteredMediaTypes(def, type, caps) {
+    if (type !== 'mixed') return [type];
+    var seen = {};
+    var out = [];
+    if (Array.isArray(def.mediaTypes)) {
+      for (var i = 0; i < def.mediaTypes.length; i++) {
+        var raw = def.mediaTypes[i];
+        var norm = String(raw == null ? '' : raw).trim().toLowerCase();
+        if (!CONCRETE_TYPES[norm]) {
+          throw makeError('CONFIG', 'Invalid mediaType in mediaTypes: ' + raw);
+        }
+        if (!seen[norm]) {
+          seen[norm] = true;
+          out.push(norm);
+        }
+      }
+      if (!out.length) {
+        throw makeError('CONFIG', 'Mixed plugin mediaTypes must not be empty');
+      }
+      for (var j = 0; j < out.length; j++) {
+        if (!hasCapabilityForMediaType(out[j], caps)) {
+          throw makeError(
+            'CONFIG',
+            'Mixed plugin declares mediaType "' + out[j] + '" without implementing required method'
+          );
+        }
+      }
+      return out;
+    }
+    var candidates = ['comic', 'novel', 'video'];
+    for (var k = 0; k < candidates.length; k++) {
+      if (hasCapabilityForMediaType(candidates[k], caps)) {
+        out.push(candidates[k]);
+      }
+    }
+    if (!out.length) {
+      throw makeError(
+        'CONFIG',
+        'Mixed plugin must implement at least one of chapter, textChapter, videos, or webVideo'
+      );
+    }
+    return out;
+  }
+
+  function normalizeRegisteredFeeds(feeds) {
+    if (!Array.isArray(feeds)) return [];
+    var rawList = JSON.parse(JSON.stringify(feeds));
+    return rawList.map(function (f) {
+      if (!f || typeof f !== 'object') return f;
+      var mtRaw = f.mediaType !== undefined ? f.mediaType : f.mediaKind;
+      if (mtRaw !== undefined && mtRaw !== null && String(mtRaw).trim() !== '') {
+        var mt = String(mtRaw).trim().toLowerCase();
+        if (CONCRETE_TYPES[mt]) f.mediaType = mt;
+        else delete f.mediaType;
+      }
+      if (f.layout !== undefined && f.layout !== null) {
+        var ly = String(f.layout).trim().toLowerCase();
+        if (ly === 'grid' || ly === 'list') f.layout = ly;
+        else delete f.layout;
+      }
+      return f;
+    });
+  }
+
   Jmlis.register = function (def) {
     if (!def || typeof def !== 'object') {
       throw makeError('CONFIG', 'Plugin definition must be an object');
@@ -833,6 +1014,10 @@
       throw makeError('CONFIG', 'Missing required fields: name, version, or minAppVersion');
     }
 
+    var caps = deriveCapabilities(def);
+    var mediaTypes = resolveRegisteredMediaTypes(def, type, caps);
+    var normalizedFeeds = normalizeRegisteredFeeds(def.feeds);
+
     _registered = def;
     _pluginMeta = {
       apiVersion: apiVersion,
@@ -842,6 +1027,7 @@
       minAppVersion: String(def.minAppVersion),
       maxAppVersion: def.maxAppVersion ? String(def.maxAppVersion) : null,
       type: type,
+      mediaTypes: mediaTypes,
       category: String(def.category || 'other'),
       description: String(def.description || ''),
       language: String(def.language || 'multi'),
@@ -854,8 +1040,8 @@
       media: def.media && typeof def.media === 'object' ? JSON.parse(JSON.stringify(def.media)) : null,
       account: def.account && typeof def.account === 'object' ? JSON.parse(JSON.stringify(def.account)) : null,
       settings: Array.isArray(def.settings) ? JSON.parse(JSON.stringify(def.settings)) : [],
-      defaultFeed: String(def.defaultFeed || (Array.isArray(def.feeds) && def.feeds[0] ? def.feeds[0].key : '')),
-      feeds: Array.isArray(def.feeds) ? JSON.parse(JSON.stringify(def.feeds)) : [],
+      defaultFeed: String(def.defaultFeed || (normalizedFeeds[0] ? normalizedFeeds[0].key : '')),
+      feeds: normalizedFeeds,
       searchHint: String(def.searchHint || ''),
       searchFilters: Array.isArray(def.searchFilters) ? JSON.parse(JSON.stringify(def.searchFilters)) : [],
       browseLayout: def.browseLayout === 'list' || def.browseLayout === 'grid'
@@ -863,17 +1049,27 @@
         : (type === 'novel' ? 'list' : 'grid'),
       linkPatterns: Array.isArray(def.linkPatterns) ? def.linkPatterns.map(String) : [],
       idPattern: String(def.idPattern || ''),
-      capabilities: deriveCapabilities(def)
+      capabilities: caps
     };
     return _pluginMeta;
   };
 
-  Jmlis.__inspectManifest = function () {
+  var _inspectManifestFn = function () {
     if (!_pluginMeta) {
       throw makeError('CONFIG', 'Plugin did not call Jmlis.register()');
     }
     return JSON.stringify(_pluginMeta);
   };
+  try {
+    Object.defineProperty(Jmlis, '__inspectManifest', {
+      value: _inspectManifestFn,
+      writable: false,
+      configurable: false,
+      enumerable: false
+    });
+  } catch (_) {
+    Jmlis.__inspectManifest = _inspectManifestFn;
+  }
 
   function createHttpClient(invocationId) {
     function send(method, url, opts) {
@@ -885,17 +1081,19 @@
           targetUrl += (targetUrl.indexOf('?') >= 0 ? '&' : '?') + qs;
         }
       }
-      return Promise.resolve(
-        Jmlis.__native.request({
-          invocationId: invocationId,
-          method: method,
-          url: targetUrl,
-          headers: o.headers || {},
-          body: o.body !== undefined ? o.body : null,
-          timeout: Number(o.timeout) || 15000,
-          followRedirects: o.followRedirects !== false
-        })
-      );
+      var reqPayload = {
+        invocationId: invocationId,
+        method: method,
+        url: targetUrl,
+        headers: o.headers || {},
+        body: o.body !== undefined ? o.body : null,
+        timeout: Number(o.timeout) || 15000,
+        followRedirects: o.followRedirects !== false
+      };
+      if (o.retries !== undefined && Number.isFinite(Number(o.retries))) {
+        reqPayload.retries = Number(o.retries);
+      }
+      return Promise.resolve(Jmlis.__native.request(reqPayload));
     }
 
     function ensureOk(res) {
@@ -972,7 +1170,7 @@
     });
   }
 
-  Jmlis.__invoke = function (invocationId, method, argsJson, settingsJson) {
+  var _invokeFn = function (invocationId, method, argsJson, settingsJson) {
     return Promise.resolve().then(function () {
       if (!_registered) {
         throw makeError('CONFIG', 'Plugin not registered');
@@ -994,6 +1192,16 @@
       }
     );
   };
+  try {
+    Object.defineProperty(Jmlis, '__invoke', {
+      value: _invokeFn,
+      writable: false,
+      configurable: false,
+      enumerable: false
+    });
+  } catch (_) {
+    Jmlis.__invoke = _invokeFn;
+  }
 
   root.Jmlis = Jmlis;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

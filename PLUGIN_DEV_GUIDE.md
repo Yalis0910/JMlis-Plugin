@@ -15,10 +15,11 @@ plugins/
 - `<pluginKey>` 必须匹配 `/^[a-z0-9][a-z0-9_-]{1,31}$/`，且**与 `Jmlis.register({ key })` 完全一致**。
 - 禁止使用保留名：`jm`、`local`、`system`、`builtin`、`default` 及 Windows 保留设备名（`con`/`prn`/`aux`/`nul`/`com1-9`/`lpt1-9`）。
 
-仓库根目录 `templates/` 提供三类可直接复制的模板：
+仓库根目录 `templates/` 提供四类可直接复制的模板：
 - [`templates/comic_template.js`](templates/comic_template.js) — 漫画源模板
 - [`templates/novel_template.js`](templates/novel_template.js) — 小说源模板
 - [`templates/video_template.js`](templates/video_template.js) — 视频源模板
+- [`templates/mixed_template.js`](templates/mixed_template.js) — 综合/混合源模板（漫画 + 小说 + 视频）
 
 ## 2. Manifest 清单字段（`Jmlis.register(...)`）
 
@@ -32,7 +33,8 @@ plugins/
 | `version` | 是 | SemVer 版本号，如 `1.0.0` |
 | `minAppVersion` | 是 | 最低兼容 JMlis 版本，如 `3.0.0` |
 | `maxAppVersion` | 否 | 最高兼容版本（不含），如 `4.0.0` |
-| `type` | 是 | `comic` / `novel` / `video` |
+| `type` | 是 | `comic` / `novel` / `video` / `mixed` |
+| `mediaTypes` | 条件 | 当 `type: 'mixed'` 时声明支持的具体类型数组（如 `['comic', 'novel', 'video']`）；省略则按已实现方法自动推导 |
 | `category` | 否 | 细分类别，如 `doujin` / `novel` / `anime` |
 | `language` | 否 | `zh` / `en` / `ja` / `multi` |
 | `color` | 否 | 主题强调色（十六进制） |
@@ -46,7 +48,7 @@ plugins/
 | `account` | 否 | `{ type: 'cookies', title, required, loginUrl, cookieUrl, requiredCookies }` |
 | `settings` | 否 | 插件设置项数组（支持 `select` 等） |
 | `defaultFeed` | 否 | 默认展示的 feed key |
-| `feeds` | 否 | 列表入口定义 `[{ key, label, options? }]` |
+| `feeds` | 否 | 列表入口定义 `[{ key, label, mediaType?, layout?, options? }]`（混合源可按 Feed 指定 `mediaType` 与 `layout: 'grid' \| 'list'`） |
 | `searchHint` | 否 | 搜索框提示语 |
 | `searchFilters` | 否 | 搜索筛选项定义 |
 | `browseLayout` | 否 | `'grid'` 或 `'list'` |
@@ -78,6 +80,11 @@ plugins/
 - **漫画 (`comic`)**：`chapter(workId, chapterId)`、`resolveImage(req)`
 - **小说 (`novel`)**：`textChapter(workId, chapterId)`
 - **视频 (`video`)**：`videos(workId, chapterId)`（带时效 token 的地址请每次现取，勿长期缓存；可标记 `preferred: true` 指定默认清晰度）
+- **混合源 (`mixed`)**：按 `mediaTypes` 同时实现对应的 `chapter` / `textChapter` / `videos`（或 `webVideo`），并建议：
+  1. `minAppVersion` 设为 `'3.1.1'` 或更高版本；
+  2. 为 `workId` 添加类型前缀（如 `comic:123`、`novel:123`、`video:123`），避免不同板块共享数字 ID 时覆盖本地收藏、阅读进度或离线目录；
+  3. 在 `WorkItem`、`WorkDetail`（以及可选的混排章节 `Chapter`）上返回 `mediaType: 'comic' | 'novel' | 'video'`（客户端同时兼容旧字段 `mediaKind`）；
+  4. `search(req)` 会收到可选的 `req.mediaType`（跨源聚合搜索按分类过滤时传入），可按需在服务端/脚本侧过滤。
 
 ### 可选扩展数据字段
 客户端会按字段渐进增强展示，全部字段均为可选并向后兼容：
@@ -125,4 +132,4 @@ node tools/test_plugin.mjs wnacg
 - [ ] `domains` 仅包含必需的公网域名，无 IP 或内网域名
 - [ ] 无硬编码 Cookie、Token、密钥或账号凭据
 - [ ] 已运行 `node tools/publish_plugins.mjs --check-templates` 更新 `index.json`
-- [ ] 仅涉及 `comic` / `novel` / `video` 三类内容源
+- [ ] 仅涉及 `comic` / `novel` / `video` 三类内容源（或其 `mixed` 混合组合）
