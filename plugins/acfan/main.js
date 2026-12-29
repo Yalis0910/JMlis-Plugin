@@ -50,10 +50,33 @@
     { value: '2', label: '最多播放' },
     { value: '3', label: '最多点赞' },
   ];
+  const COMMUNITY_TAB_OPTIONS = [
+    { value: '2', label: '热门综合' },
+    { value: '3', label: '视频吃瓜' },
+    { value: '1', label: '最新图文' },
+  ];
+  const COMMUNITY_COTERIE_OPTIONS = [
+    { value: '', label: '全部话题' },
+    { value: '650ff31fcc3aec441b9a0371', label: '吃瓜' },
+    { value: '64513539966f592694bb4d48', label: '涩涩' },
+    { value: '64b550e31c976044d865775b', label: '同人' },
+    { value: '6497f3260db0594389d0a4ac', label: '自拍' },
+    { value: '64d38e9064150e505faeba88', label: '色图' },
+    { value: '64a7c4e91c976044d8401efb', label: 'cos' },
+    { value: '64dc53bd6c31dc4627da6dcb', label: 'AI去衣' },
+    { value: '623985af6de2f16712f1fd21', label: '日常打卡' },
+    { value: '644f2e67966f592694b65cca', label: '正能量' },
+    { value: '6b1be71b5be7a373829b57dc', label: '原创短剧' },
+    { value: '6b1be72976f0803def6ae513', label: 'Fan剧' },
+  ];
 
   let cachedBaseImageDomain = '';
   let cachedTags = null;
   let cachedTagsAt = 0;
+  let cachedCoteries = null;
+  let cachedCoteriesAt = 0;
+  let cachedBloggers = null;
+  let cachedBloggersAt = 0;
   let cachedHotWords = null;
   let cachedHotWordsAt = 0;
   const chapterCache = Jmlis.utils.lruMap(8);
@@ -126,19 +149,21 @@
 
   function parseWorkId(raw) {
     const s = String(raw || '').trim();
-    let m = s.match(/^(comic|video):(\d{1,12})$/);
+    let m = s.match(/^(comic|video|post):(\d{1,12})$/);
     if (m) return { type: m[1], id: m[2], workId: `${m[1]}:${m[2]}` };
     m = s.match(/^\/?comics\/(\d{1,12})$/);
     if (m) return { type: 'comic', id: m[1], workId: `comic:${m[1]}` };
     m = s.match(/^\/?(?:(?:anime|videos)\/)?play\/(\d{1,12})$/);
     if (m) return { type: 'video', id: m[1], workId: `video:${m[1]}` };
+    m = s.match(/^\/?community\/(\d{1,12})$/);
+    if (m) return { type: 'post', id: m[1], workId: `post:${m[1]}` };
     throw Jmlis.error('NOT_FOUND', '无效的作品编号');
   }
 
   function parseNumericId(raw) {
     const s = String(raw || '').trim();
     if (/^\d{1,12}$/.test(s)) return s;
-    const m = s.match(/^(?:comic|video):(\d{1,12})$/);
+    const m = s.match(/^(?:comic|video|post):(\d{1,12})$/);
     return m ? m[1] : '';
   }
 
@@ -272,7 +297,135 @@
     };
   }
 
-  function mapComments(data, fallbackDomain, fallbackAuthCdn) {
+  function buildVideoSources(videoObj) {
+    if (!videoObj || !videoObj.videoUrl) {
+      throw Jmlis.error('NOT_FOUND', '没有找到可用的视频源');
+    }
+    if (videoObj.canWatch === false) {
+      throw Jmlis.error('LOGIN_REQUIRED', '当前视频需要权限或登录观看');
+    }
+    const qNum = Number(videoObj.height) || 720;
+    const qStr = String(qNum);
+    const qTag = videoObj.height ? `${videoObj.height}P` : '高清';
+    const defaultUrl = `${API_BASE}/api/m3u8/public/decode/authPath/hls.m3u8?path=${encodeURIComponent(videoObj.videoUrl)}&auth_key=${encodeURIComponent(videoObj.authKey || '')}`;
+    const mediaHeaders = { Origin: WEB_BASE, Referer: `${WEB_BASE}/` };
+
+    const sources = [
+      {
+        quality: qStr,
+        label: `${qTag} · 默认线路`,
+        url: defaultUrl,
+        format: 'hls',
+        headers: mediaHeaders,
+        preferred: true,
+      },
+    ];
+
+    const seenDomains = new Set();
+    const cdnList = Array.isArray(videoObj.cdnList) ? videoObj.cdnList : [];
+    for (let i = 0; i < cdnList.length && sources.length < 4; i++) {
+      const cdn = cdnList[i];
+      if (!cdn || cdn.status === false || !cdn.domain) continue;
+      const cdnDomain = toHttps(cdn.domain);
+      if (!cdnDomain || seenDomains.has(cdnDomain)) continue;
+      seenDomains.add(cdnDomain);
+      const lineName = Jmlis.utils.collapseWhitespace(cdn.line || `线路${sources.length}`);
+      sources.push({
+        quality: qStr,
+        label: `${qTag} · ${lineName}`,
+        url: `${defaultUrl}&domain=${encodeURIComponent(cdnDomain)}`,
+        format: 'hls',
+        headers: mediaHeaders,
+      });
+    }
+
+    return sources;
+  }
+
+  function dynamicTitleOf(item, did, cat) {
+    const rawContent = String(item.content || '');
+    const lines = rawContent.split(/\r?\n/).map((l) => Jmlis.utils.collapseWhitespace(l)).filter(Boolean);
+    const first = lines[0] || '';
+    if (first) return first.length > 60 ? `${first.slice(0, 60)}…` : first;
+    if (cat && cat !== '动态') return cat;
+    const nick = Jmlis.utils.collapseWhitespace(item.nickName || '');
+    return nick || `动态 #${did}`;
+  }
+
+  function mapDynamicItem(item, domain, authImageCdn) {
+    if (!item || typeof item !== 'object') return null;
+    const did = String(item.dynamicId || item.id || '').trim();
+    if (!/^\d{1,12}$/.test(did)) return null;
+    const hasVideo = Boolean(item.video && item.video.videoUrl);
+    const imgs = Array.isArray(item.dynamicImg) ? item.dynamicImg : [];
+    const authImgs = Array.isArray(item.authDynamicImg) ? item.authDynamicImg : [];
+    const imgCount = Math.max(imgs.length, authImgs.length);
+    if (!hasVideo && imgCount === 0) return null;
+
+    const coteries = Array.isArray(item.coteries) ? item.coteries : [];
+    const cat = Jmlis.utils.collapseWhitespace((coteries[0] && coteries[0].name) || '') || '动态';
+    const title = dynamicTitleOf(item, did, cat);
+    const views = Number(item.lookedNum);
+    const uploaded = formatDate(item.createdAt) || undefined;
+
+    if (hasVideo) {
+      const v = item.video;
+      const cover = buildImagePair({
+        domain: item.domain || domain,
+        path: v.coverImg,
+        authImageCdn: v.authImageCdn || item.authImageCdn || authImageCdn,
+        authPath: v.authCoverImg,
+      }).primary;
+      const w = Number(v.width) || 0;
+      const h = Number(v.height) || 0;
+      const coverAspect = w > 0 && h > 0
+        ? Math.max(0.6, Math.min(2.2, Number((w / h).toFixed(2))))
+        : 1.77;
+      return {
+        id: `post:${did}`,
+        mediaType: 'video',
+        title,
+        cover,
+        coverAspect,
+        duration: formatDuration(v.playTime) || undefined,
+        category: cat,
+        language: 'zh',
+        badge: '视频动态',
+        views: views > 0 ? Math.floor(views) : undefined,
+        uploaded,
+      };
+    }
+
+    const cover = buildImagePair({
+      domain: item.domain || domain,
+      path: imgs[0],
+      authImageCdn: item.authImageCdn || authImageCdn,
+      authPath: authImgs[0],
+    }).primary;
+    return {
+      id: `post:${did}`,
+      mediaType: 'comic',
+      title,
+      cover,
+      pages: imgCount,
+      category: cat,
+      language: 'zh',
+      badge: `${imgCount}P`,
+      views: views > 0 ? Math.floor(views) : undefined,
+      uploaded,
+    };
+  }
+
+  function unwrapDynamicPayload(data) {
+    const post = (data && data.data && typeof data.data === 'object' && !Array.isArray(data.data))
+      ? data.data
+      : data;
+    const domain = (data && data.domain) || (post && post.domain) || '';
+    const authCdn = (data && data.authImageCdn) || (post && post.authImageCdn) || '';
+    return { post, domain, authCdn };
+  }
+
+  function mapComments(data, fallbackDomain, fallbackAuthCdn, parentId) {
     const list = Array.isArray(data && data.data) ? data.data : [];
     const domain = (data && data.domain) || fallbackDomain || '';
     const authCdn = (data && data.authImageCdn) || fallbackAuthCdn || '';
@@ -286,7 +439,8 @@
         authImageCdn: c.authImageCdn || authCdn,
         authPath: c.authLogo,
       }).primary;
-      return {
+      const replyCount = Number(c.replyNum) || 0;
+      const item = {
         id: String(c.commentId || c.id || ''),
         author: {
           name: String(c.nickName || '匿名用户'),
@@ -295,8 +449,11 @@
         body,
         date: String(c.createdAt || ''),
         likes: Number(c.fakeLikes) || 0,
-        replyCount: Number(c.replyNum) || 0,
+        replyCount,
+        repliesAvailable: replyCount > 0,
       };
+      if (parentId) item.parentId = parentId;
+      return item;
     }).filter(Boolean);
   }
 
@@ -325,6 +482,71 @@
       }
     } catch (_) {}
     return COMIC_POPULAR_TAGS;
+  }
+
+  async function loadHotCoteries(ctx) {
+    const now = Date.now();
+    if (cachedCoteries && now - cachedCoteriesAt < 30 * 60 * 1000) return cachedCoteries;
+    try {
+      const data = await apiRequest(ctx, 'GET', '/api/coterie/public/list', {
+        params: { isAll: true },
+        timeout: 10000,
+      });
+      const raw = Array.isArray(data)
+        ? data
+        : (Array.isArray(data && data.data) ? data.data : []);
+      const opts = COMMUNITY_COTERIE_OPTIONS.map((o) => ({ value: o.value, label: o.label }));
+      const seen = new Set(opts.map((o) => o.value));
+      const sorted = raw
+        .filter((c) => c && c.id && c.name)
+        .slice()
+        .sort((a, b) => (Number(b.postNum) || 0) - (Number(a.postNum) || 0));
+      for (const c of sorted) {
+        if (opts.length >= 61) break;
+        const val = String(c.id).trim();
+        const label = Jmlis.utils.collapseWhitespace(c.name);
+        if (!val || !label || seen.has(val)) continue;
+        seen.add(val);
+        opts.push({ value: val, label });
+      }
+      if (opts.length > COMMUNITY_COTERIE_OPTIONS.length) {
+        cachedCoteries = opts;
+        cachedCoteriesAt = now;
+        return opts;
+      }
+    } catch (_) {}
+    return COMMUNITY_COTERIE_OPTIONS;
+  }
+
+  async function loadHotBloggers(ctx) {
+    const now = Date.now();
+    if (cachedBloggers && now - cachedBloggersAt < 15 * 60 * 1000) return cachedBloggers;
+    try {
+      const data = await apiRequest(ctx, 'GET', '/api/blogger/public/hotBloggers', { timeout: 10000 });
+      const raw = Array.isArray(data)
+        ? data
+        : (Array.isArray(data && data.data) ? data.data : []);
+      const opts = [{ value: '', label: '全部UP主' }];
+      const seen = new Set(['']);
+      for (const b of raw) {
+        if (!b) continue;
+        const val = String(b.userId || '').trim();
+        const nick = Jmlis.utils.collapseWhitespace(b.nickName || '');
+        if (!/^\d{1,12}$/.test(val) || !nick || seen.has(val)) continue;
+        seen.add(val);
+        const workNum = Number(b.workNum) || 0;
+        opts.push({
+          value: val,
+          label: workNum > 0 ? `${nick} (${workNum})` : nick,
+        });
+      }
+      if (opts.length > 1) {
+        cachedBloggers = opts;
+        cachedBloggersAt = now;
+        return opts;
+      }
+    } catch (_) {}
+    return [{ value: '', label: '全部UP主' }];
   }
 
   async function loadHotWords(ctx) {
@@ -357,6 +579,57 @@
   }
 
   async function loadChapterPages(ctx, workId, chapterId, refresh) {
+    let postId = '';
+    for (const candidate of [workId, chapterId]) {
+      if (!candidate) continue;
+      try {
+        const p = parseWorkId(candidate);
+        if (p.type === 'post') {
+          postId = p.id;
+          break;
+        }
+      } catch (_) {}
+    }
+
+    if (postId) {
+      const cacheKey = `post:${postId}`;
+      if (!refresh) {
+        const cached = chapterCache.get(cacheKey);
+        if (cached && Date.now() - cached.at < 5 * 60 * 1000) {
+          return cached.pages;
+        }
+      }
+      const rawData = await apiRequest(ctx, 'GET', '/api/community/dynamic/public/dynamicInfo', {
+        params: { dynamicId: postId },
+      });
+      const { post, domain, authCdn } = unwrapDynamicPayload(rawData);
+      if (!post || !post.dynamicId) throw Jmlis.error('NOT_FOUND', '动态不存在');
+      const imgs = Array.isArray(post.dynamicImg) ? post.dynamicImg : [];
+      const authImgs = Array.isArray(post.authDynamicImg) ? post.authDynamicImg : [];
+      const len = Math.max(imgs.length, authImgs.length);
+      if (len === 0) throw Jmlis.error('PARSE', '未解析到动态图片');
+      const fallbackDomain = await ensureBaseImageDomain(ctx);
+      const pages = [];
+      for (let i = 0; i < len; i++) {
+        const pair = buildImagePair({
+          domain,
+          path: imgs[i],
+          authImageCdn: authCdn,
+          authPath: authImgs[i],
+          fallbackDomain,
+        });
+        if (!pair.primary && !pair.legacy) continue;
+        pages.push({
+          primary: pair.primary,
+          legacy: pair.legacy,
+          cacheKey: `acfan:post:${postId}:${i}`,
+        });
+      }
+      if (!pages.length) throw Jmlis.error('PARSE', '未解析到有效的动态图片');
+      chapterCache.set(cacheKey, { at: Date.now(), pages });
+      return pages;
+    }
+
     let comicId = '';
     try {
       const parsed = parseWorkId(workId);
@@ -421,14 +694,14 @@
     apiVersion: 1,
     key: 'acfan',
     name: 'ACFAN',
-    version: '1.0.0',
-    minAppVersion: '3.1.0',
+    version: '1.2.0',
+    minAppVersion: '3.1.1',
     type: 'mixed',
     mediaTypes: ['comic', 'video'],
     category: 'doujin',
     language: 'zh',
     color: '#FF5E7E',
-    description: 'ACFAN 漫画、里番动漫与视频源，支持多标签筛选、全文搜索、漫画章节阅读、HLS 在线播放、相关推荐与评论',
+    description: 'ACFAN 漫画、里番动漫、视频与社区动态（吃瓜图文/视频）混合源，支持多标签、动态话题与热门UP主筛选、点击作者查看主页动态、全文搜索、漫画阅读、HLS 播放、推荐与评论',
     homepage: 'https://acfan.com',
     domains: [
       'acpcssr.jqfvntoo.work',
@@ -447,6 +720,7 @@
     linkPatterns: [
       'acfan[^/]*/(comics/\\d+)',
       'acfan[^/]*/(?:(?:anime|videos)/)?(play/\\d+)',
+      'acfan[^/]*/(community/\\d+)',
     ],
     defaultFeed: 'comics',
     feeds: [
@@ -480,8 +754,18 @@
           { key: 'sort', label: '排序', default: '0', options: VIDEO_SORT_OPTIONS },
         ],
       },
+      {
+        key: 'community',
+        label: '动态',
+        layout: 'grid',
+        options: [
+          { key: 'tab', label: '分类', default: '2', options: COMMUNITY_TAB_OPTIONS },
+          { key: 'coterie', label: '话题', default: '', dynamic: true, options: COMMUNITY_COTERIE_OPTIONS },
+          { key: 'userId', label: 'UP主', default: '', dynamic: true, options: [{ value: '', label: '全部UP主' }] },
+        ],
+      },
     ],
-    searchHint: '搜索漫画、动漫或视频',
+    searchHint: '搜索漫画、动漫、视频或社区动态',
     searchFilters: [
       {
         key: 'type',
@@ -491,10 +775,9 @@
           { value: 'all', label: '全部' },
           { value: 'comic', label: '漫画' },
           { value: 'video', label: '动漫/视频' },
+          { value: 'post', label: '社区动态' },
         ],
       },
-      { key: 'tagId', label: '漫画标签', default: '0', dynamic: true, options: COMIC_POPULAR_TAGS },
-      { key: 'status', label: '漫画状态', default: '0', options: COMIC_STATUS_OPTIONS },
     ],
     browseLayout: 'grid',
 
@@ -508,10 +791,14 @@
           { value: 'all', label: '全部' },
           { value: 'comic', label: '漫画' },
           { value: 'video', label: '动漫/视频' },
+          { value: 'post', label: '社区动态' },
         ];
       }
       if (filter === 'classify') return ANIME_CLASSIFY_OPTIONS;
       if (filter === 'sort') return VIDEO_SORT_OPTIONS;
+      if (filter === 'tab') return COMMUNITY_TAB_OPTIONS;
+      if (filter === 'coterie') return loadHotCoteries(this);
+      if (filter === 'userId') return loadHotBloggers(this);
       return [];
     },
 
@@ -555,6 +842,55 @@
         return { items, page, totalPages, hasNext };
       }
 
+      if (feedKey === 'community') {
+        const userId = String(opts.userId || '').trim();
+        const coterie = String(opts.coterie || '').trim();
+        const fallbackDomain = await ensureBaseImageDomain(this);
+        if (/^\d{1,12}$/.test(userId)) {
+          const pageSize = 20;
+          const data = await apiRequest(this, 'GET', '/api/community/dynamic/public/person/list', {
+            params: { userId, page, pageSize },
+          });
+          const rawList = Array.isArray(data && data.data) ? data.data : [];
+          const items = rawList
+            .map((d) => mapDynamicItem(d, (data && data.domain) || fallbackDomain, (data && data.authImageCdn) || DEFAULT_IMAGE_CDN))
+            .filter(Boolean);
+          const total = Number(data && data.total) || 0;
+          const totalPages = total > 0 ? Math.ceil(total / pageSize) : undefined;
+          const hasNext = total > 0 ? page * pageSize < total : rawList.length >= pageSize;
+          return { items, page, totalPages, hasNext };
+        }
+        if (coterie) {
+          const pageSize = 20;
+          const data = await apiRequest(this, 'GET', '/api/coterie/public/coterieListByCoterId', {
+            params: { id: coterie, page, pageSize },
+          });
+          const rawList = Array.isArray(data && data.dynamicList)
+            ? data.dynamicList
+            : (Array.isArray(data && data.data) ? data.data : []);
+          const items = rawList
+            .filter((d) => d && !(Number(d.topSortNum) > 0))
+            .map((d) => mapDynamicItem(d, (data && data.domain) || fallbackDomain, (data && data.authImageCdn) || DEFAULT_IMAGE_CDN))
+            .filter(Boolean);
+          return { items, page, hasNext: rawList.length >= pageSize };
+        }
+
+        const loadType = Number(opts.tab) || 2;
+        const pageSize = 25;
+        const data = await apiRequest(this, 'GET', '/api/community/dynamic/public/list', {
+          params: { page, pageSize, loadType },
+        });
+        const rawList = Array.isArray(data && data.data) ? data.data : [];
+        const items = rawList
+          .filter((d) => d && !(Number(d.topSortNum) > 0))
+          .map((d) => mapDynamicItem(d, (data && data.domain) || fallbackDomain, (data && data.authImageCdn) || DEFAULT_IMAGE_CDN))
+          .filter(Boolean);
+        const total = Number(data && data.total) || 0;
+        const totalPages = total > 0 ? Math.ceil(total / pageSize) : undefined;
+        const hasNext = total > 0 ? page * pageSize < total : rawList.length >= pageSize;
+        return { items, page, totalPages, hasNext };
+      }
+
       throw Jmlis.error('UNSUPPORTED', `不支持的列表入口: ${feedKey}`);
     },
 
@@ -566,8 +902,15 @@
       let target = 'all';
       if (reqMediaType === 'comic' || filters.type === 'comic') target = 'comic';
       else if (reqMediaType === 'video' || filters.type === 'video') target = 'video';
+      else if (filters.type === 'post') target = 'post';
 
       if (!keyword) {
+        if (target === 'post' || filters.coterie || filters.userId) {
+          return this.feed('community', {
+            page,
+            options: { userId: filters.userId || '', coterie: filters.coterie || '', tab: filters.tab || '2' },
+          });
+        }
         if (target === 'video') {
           return this.feed('anime', {
             page,
@@ -607,25 +950,36 @@
         return { items, page, hasNext: raw.length >= pageSize };
       }
 
-      const pageSize = 12;
-      const [comicData, videoData] = await Promise.all([
-        runSearch(2, pageSize).catch(() => null),
-        runSearch(1, pageSize).catch(() => null),
+      if (target === 'post') {
+        const pageSize = 20;
+        const data = await runSearch(3, pageSize);
+        const raw = Array.isArray(data && data.dynamicList) ? data.dynamicList : [];
+        const items = raw.map((it) => mapDynamicItem(it, data.domain, data.authImageCdn)).filter(Boolean);
+        return { items, page, hasNext: raw.length >= pageSize };
+      }
+
+      const [comicData, videoData, postData] = await Promise.all([
+        runSearch(2, 10).catch(() => null),
+        runSearch(1, 10).catch(() => null),
+        runSearch(3, 8).catch(() => null),
       ]);
       const comicsRaw = comicData && Array.isArray(comicData.comicsList) ? comicData.comicsList : [];
       const videosRaw = videoData && Array.isArray(videoData.videoList) ? videoData.videoList : [];
+      const postsRaw = postData && Array.isArray(postData.dynamicList) ? postData.dynamicList : [];
       const comics = comicsRaw.map((it) => mapComicItem(it, comicData.domain, comicData.authImageCdn)).filter(Boolean);
       const videos = videosRaw.map((it) => mapVideoItem(it, videoData.domain, videoData.authImageCdn, '动漫')).filter(Boolean);
+      const posts = postsRaw.map((it) => mapDynamicItem(it, postData.domain, postData.authImageCdn)).filter(Boolean);
       const items = [];
-      const maxLen = Math.max(comics.length, videos.length);
+      const maxLen = Math.max(comics.length, videos.length, posts.length);
       for (let i = 0; i < maxLen; i++) {
         if (i < comics.length) items.push(comics[i]);
         if (i < videos.length) items.push(videos[i]);
+        if (i < posts.length) items.push(posts[i]);
       }
       return {
         items,
         page,
-        hasNext: comicsRaw.length >= pageSize || videosRaw.length >= pageSize,
+        hasNext: comicsRaw.length >= 10 || videosRaw.length >= 10 || postsRaw.length >= 8,
       };
     },
 
@@ -709,6 +1063,7 @@
           cover,
           url: `${WEB_BASE}/comics/${parsed.id}`,
           authors,
+          authorSearch: authors.length ? { keyword: authors[0], filters: { type: 'comic' } } : undefined,
           uploader: Jmlis.utils.collapseWhitespace(data.nickName || '') || undefined,
           category: '漫画',
           language: 'zh',
@@ -718,6 +1073,133 @@
           uploaded: formatDate(data.updatedAt || data.createdAt) || undefined,
           chapters: chapterItems.length > 1 ? chapterItems : null,
           singleChapterId: chapterItems.length === 1 ? chapterItems[0].id : null,
+          tags: tagGroups,
+          related,
+        };
+      }
+
+      if (parsed.type === 'post') {
+        const rawData = await apiRequest(this, 'GET', '/api/community/dynamic/public/dynamicInfo', {
+          params: { dynamicId: parsed.id },
+        });
+        const { post, domain, authCdn } = unwrapDynamicPayload(rawData);
+        if (!post || !post.dynamicId) {
+          throw Jmlis.error('NOT_FOUND', '动态不存在');
+        }
+        const coteries = Array.isArray(post.coteries) ? post.coteries : [];
+        const category = Jmlis.utils.collapseWhitespace((coteries[0] && coteries[0].name) || '') || '动态';
+        const title = dynamicTitleOf(post, parsed.id, category);
+        const description = String(post.content || '').trim();
+        const uploader = Jmlis.utils.collapseWhitespace(post.nickName || '') || undefined;
+        const postUserId = /^\d{1,12}$/.test(String(post.userId || '')) ? String(post.userId) : '';
+        const authors = uploader ? [uploader] : [];
+        const authorSearch = postUserId
+          ? { keyword: '', filters: { type: 'post', userId: postUserId } }
+          : undefined;
+        const views = Number(post.lookedNum);
+        const likes = formatLikes(post.fakeLikes) || undefined;
+        const uploaded = formatDate(post.createdAt) || undefined;
+        const tagGroups = [];
+        if (coteries.length > 0) {
+          const tItems = coteries.map((c) => {
+            const name = Jmlis.utils.collapseWhitespace((c && c.name) || '');
+            const cid = String((c && c.id) || '').trim();
+            if (!name) return null;
+            if (cid) return { name, keyword: '', filters: { type: 'post', coterie: cid } };
+            return { name, keyword: name };
+          }).filter(Boolean);
+          if (tItems.length) tagGroups.push({ label: '话题', tags: tItems });
+        }
+
+        let related = [];
+        const firstCoterieId = coteries[0] && coteries[0].id ? String(coteries[0].id).trim() : '';
+        if (firstCoterieId) {
+          try {
+            const recData = await apiRequest(this, 'GET', '/api/coterie/public/coterieListByCoterId', {
+              params: { id: firstCoterieId, page: 1, pageSize: 8 },
+              timeout: 8000,
+            });
+            const recList = Array.isArray(recData && recData.dynamicList)
+              ? recData.dynamicList
+              : (Array.isArray(recData && recData.data) ? recData.data : []);
+            related = recList
+              .filter((d) => d && String(d.dynamicId || '') !== parsed.id && !(Number(d.topSortNum) > 0))
+              .map((d) => mapDynamicItem(d, (recData && recData.domain) || fallbackDomain, (recData && recData.authImageCdn) || DEFAULT_IMAGE_CDN))
+              .filter(Boolean);
+          } catch (_) {}
+        }
+
+        const hasVideo = Boolean(post.video && post.video.videoUrl);
+        if (hasVideo) {
+          const v = post.video;
+          const cover = buildImagePair({
+            domain,
+            path: v.coverImg,
+            authImageCdn: v.authImageCdn || authCdn,
+            authPath: v.authCoverImg,
+            fallbackDomain,
+          }).primary;
+          const w = Number(v.width) || 0;
+          const h = Number(v.height) || 0;
+          const coverAspect = w > 0 && h > 0
+            ? Math.max(0.6, Math.min(2.2, Number((w / h).toFixed(2))))
+            : 1.77;
+          return {
+            id: parsed.workId,
+            mediaType: 'video',
+            mediaKind: 'video',
+            title,
+            cover,
+            coverAspect,
+            duration: formatDuration(v.playTime) || undefined,
+            url: `${WEB_BASE}/community/${parsed.id}`,
+            authors,
+            authorSearch,
+            uploader,
+            category,
+            language: 'zh',
+            description,
+            views: views > 0 ? Math.floor(views) : undefined,
+            likes,
+            uploaded,
+            chapters: null,
+            singleChapterId: parsed.workId,
+            tags: tagGroups,
+            related,
+          };
+        }
+
+        const imgs = Array.isArray(post.dynamicImg) ? post.dynamicImg : [];
+        const authImgs = Array.isArray(post.authDynamicImg) ? post.authDynamicImg : [];
+        const imgCount = Math.max(imgs.length, authImgs.length);
+        if (imgCount === 0) {
+          throw Jmlis.error('UNSUPPORTED', '该纯文字动态不包含图片或视频');
+        }
+        const cover = buildImagePair({
+          domain,
+          path: imgs[0],
+          authImageCdn: authCdn,
+          authPath: authImgs[0],
+          fallbackDomain,
+        }).primary;
+        return {
+          id: parsed.workId,
+          mediaType: 'comic',
+          title,
+          cover,
+          url: `${WEB_BASE}/community/${parsed.id}`,
+          authors,
+          authorSearch,
+          uploader,
+          category,
+          language: 'zh',
+          description,
+          pages: imgCount,
+          views: views > 0 ? Math.floor(views) : undefined,
+          likes,
+          uploaded,
+          chapters: null,
+          singleChapterId: parsed.workId,
           tags: tagGroups,
           related,
         };
@@ -789,6 +1271,9 @@
     async related(workId, req = {}) {
       const parsed = parseWorkId(workId);
       const page = Math.max(1, Math.floor(Number(req.page) || 1));
+      if (parsed.type === 'post') {
+        return { items: [], page, hasNext: false };
+      }
       if (parsed.type === 'video') {
         const pageSize = 10;
         const data = await apiRequest(this, 'GET', '/api/video/public/guessLikePc', {
@@ -814,19 +1299,24 @@
       const parsed = parseWorkId(workId);
       const page = Math.max(1, Math.floor(Number(req.page) || 1));
       const pageSize = 20;
-      if (req.parentId) return { items: [], page, hasNext: false };
+      const parentRaw = req.parentId !== undefined && req.parentId !== null ? String(req.parentId).trim() : '';
+      if (parentRaw && !/^\d{1,16}$/.test(parentRaw)) {
+        throw Jmlis.error('NOT_FOUND', '评论不存在');
+      }
+      const parentId = parentRaw && parentRaw !== '0' ? parentRaw : '';
       const fallbackDomain = await ensureBaseImageDomain(this);
 
       const path = parsed.type === 'comic'
         ? '/api/comics/comment/public/commentList'
-        : '/api/video/public/commentList';
+        : (parsed.type === 'post' ? '/api/community/dynamic/public/commentList' : '/api/video/public/commentList');
       const params = parsed.type === 'comic'
         ? { comicsId: parsed.id, page, pageSize }
-        : { videoId: parsed.id, page, pageSize };
+        : (parsed.type === 'post' ? { dynamicId: parsed.id, page, pageSize } : { videoId: parsed.id, page, pageSize });
+      if (parentId) params.parentId = parentId;
 
       const data = await apiRequest(this, 'GET', path, { params });
       const rawList = Array.isArray(data && data.data) ? data.data : [];
-      const items = mapComments(data, fallbackDomain, DEFAULT_IMAGE_CDN);
+      const items = mapComments(data, fallbackDomain, DEFAULT_IMAGE_CDN, parentId);
       const total = Number(data && data.total) || 0;
       const hasNext = total > 0 ? page * pageSize < total : rawList.length >= pageSize;
       return { items, page, hasNext };
@@ -863,55 +1353,23 @@
 
     async videos(workId, chapterId) {
       const parsed = parseWorkId(workId || chapterId);
+      if (parsed.type === 'post') {
+        const rawData = await apiRequest(this, 'GET', '/api/community/dynamic/public/dynamicInfo', {
+          params: { dynamicId: parsed.id },
+        });
+        const { post } = unwrapDynamicPayload(rawData);
+        if (!post || !post.video) {
+          throw Jmlis.error('NOT_FOUND', '没有找到可用的视频源');
+        }
+        return buildVideoSources(post.video);
+      }
       if (parsed.type !== 'video') {
         throw Jmlis.error('UNSUPPORTED', '该作品不是视频');
       }
       const data = await apiRequest(this, 'GET', '/api/video/public/getVideoById', {
         params: { videoId: parsed.id },
       });
-      if (!data || !data.videoUrl) {
-        throw Jmlis.error('NOT_FOUND', '没有找到可用的视频源');
-      }
-      if (data.canWatch === false) {
-        throw Jmlis.error('LOGIN_REQUIRED', '当前视频需要权限或登录观看');
-      }
-
-      const qNum = Number(data.height) || 720;
-      const qStr = String(qNum);
-      const qTag = data.height ? `${data.height}P` : '高清';
-      const defaultUrl = `${API_BASE}/api/m3u8/public/decode/authPath/hls.m3u8?path=${encodeURIComponent(data.videoUrl)}&auth_key=${encodeURIComponent(data.authKey || '')}`;
-      const mediaHeaders = { Origin: WEB_BASE, Referer: `${WEB_BASE}/` };
-
-      const sources = [
-        {
-          quality: qStr,
-          label: `${qTag} · 默认线路`,
-          url: defaultUrl,
-          format: 'hls',
-          headers: mediaHeaders,
-          preferred: true,
-        },
-      ];
-
-      const seenDomains = new Set();
-      const cdnList = Array.isArray(data.cdnList) ? data.cdnList : [];
-      for (let i = 0; i < cdnList.length && sources.length < 4; i++) {
-        const cdn = cdnList[i];
-        if (!cdn || cdn.status === false || !cdn.domain) continue;
-        const cdnDomain = toHttps(cdn.domain);
-        if (!cdnDomain || seenDomains.has(cdnDomain)) continue;
-        seenDomains.add(cdnDomain);
-        const lineName = Jmlis.utils.collapseWhitespace(cdn.line || `线路${sources.length}`);
-        sources.push({
-          quality: qStr,
-          label: `${qTag} · ${lineName}`,
-          url: `${defaultUrl}&domain=${encodeURIComponent(cdnDomain)}`,
-          format: 'hls',
-          headers: mediaHeaders,
-        });
-      }
-
-      return sources;
+      return buildVideoSources(data);
     },
   });
 })();

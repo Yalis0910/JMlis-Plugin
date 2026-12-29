@@ -4,13 +4,13 @@
   "name": "JMlis 插件仓库",
   "description": "JMlis 漫画、小说与视频扩展插件仓库（支持在线订阅、校验与更新）",
   "homepage": "https://github.com/Yalis0910/JMlis-Plugin",
-  "updatedAt": "2026-12-29T07:58:41.751Z",
+  "updatedAt": "2026-12-29T09:01:09.769Z",
   "plugins": [
     {
       "key": "acfan",
       "name": "ACFAN",
-      "version": "1.0.0",
-      "minAppVersion": "3.1.0",
+      "version": "1.2.0",
+      "minAppVersion": "3.1.1",
       "maxAppVersion": null,
       "type": "mixed",
       "mediaTypes": [
@@ -19,9 +19,9 @@
       ],
       "category": "doujin",
       "language": "zh",
-      "description": "ACFAN 漫画、里番动漫与视频源，支持多标签筛选、全文搜索、漫画章节阅读、HLS 在线播放、相关推荐与评论",
+      "description": "ACFAN 漫画、里番动漫、视频与社区动态（吃瓜图文/视频）混合源，支持多标签、动态话题与热门UP主筛选、点击作者查看主页动态、全文搜索、漫画阅读、HLS 播放、推荐与评论",
       "file": "plugins/acfan/main.js",
-      "sha256": "e729fe315bd4db21b1da5c3d3bec441d7e683ca88d10f22a2f62ba3b8f57b537",
+      "sha256": "a6eea399b623eb26919fc3126c8dfb6fbb3083f759713e57b2fce66bdd71397d",
       "domains": [
         "acpcssr.jqfvntoo.work",
         "acfan1.730nun1l.work",
