@@ -543,12 +543,13 @@
             if (options.body !== undefined) httpOpts.body = options.body;
             const res = await this.http[method](origin + path, httpOpts);
             this.http.ensureOk(res);
-            if (!originOf(res.url || origin)) {
+            const finalOrigin = originOf(res.url || origin);
+            if (!finalOrigin) {
               throw Jmlis.error('PARSE', '镜像跳转异常');
             }
-            const value = await parse(String(res.body || ''), origin, res.url || origin);
-            this.origins = [origin, ...(this.origins || ORIGINS).filter((o) => o !== origin)];
-            await this.store.set('origin', origin);
+            const value = await parse(String(res.body || ''), finalOrigin, res.url || finalOrigin);
+            this.origins = [finalOrigin, ...(this.origins || ORIGINS).filter((o) => o !== finalOrigin)];
+            await this.store.set('origin', finalOrigin);
             return value;
           } catch (err) {
             if (err && err.code === 'LOGIN_REQUIRED') {

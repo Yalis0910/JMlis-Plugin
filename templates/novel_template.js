@@ -19,6 +19,13 @@
     return id;
   }
 
+  function safeHttps(raw) {
+    const u = Jmlis.url.parse(String(raw || '').trim(), BASE);
+    if (!u || u.protocol !== 'https:' || u.username || u.password) return '';
+    if (u.port && u.port !== '443') return '';
+    return u.href;
+  }
+
   Jmlis.register({
     apiVersion: 1,
     key: 'example_novel',
@@ -37,8 +44,6 @@
     // 可选：需要站点 Cookie 登录态时取消注释（客户端会在安全存储中隔离保存，永不上传）
     // account: {
     //   type: 'cookies',
-    //   title: '站点账号',
-    //   required: false,
     //   loginUrl: `${BASE}/login`,
     //   cookieUrl: `${BASE}/`,
     //   requiredCookies: [],
@@ -57,14 +62,17 @@
       });
       this.http.ensureOk(res);
       const doc = await Jmlis.html.parse(res.body);
-      const items = doc.select('.book-item a[href]').map((a) => ({
-        id: assertId(a.attr('data-id')),
-        title: Jmlis.utils.collapseWhitespace(a.text()),
-        authors: [],
-        cover: '',
-        language: 'zh',
-        mediaKind: 'novel',
-      }));
+      const items = doc.select('.book-item a[href]').map((a) => {
+        const img = a.selectFirst('img');
+        return {
+          id: assertId(a.attr('data-id')),
+          title: Jmlis.utils.collapseWhitespace(a.text()),
+          authors: [],
+          cover: img ? safeHttps(img.attr('data-src') || img.attr('src')) : '',
+          language: 'zh',
+          mediaKind: 'novel',
+        };
+      });
       return {
         items,
         page,

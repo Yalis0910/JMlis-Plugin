@@ -12,25 +12,22 @@
 (function (root) {
   'use strict';
 
+  function makeLookup(keys) {
+    var map = Object.create(null);
+    for (var i = 0; i < keys.length; i++) map[keys[i]] = true;
+    return map;
+  }
+
   var API_VERSION = 1;
-  var CONCRETE_TYPES = { comic: true, novel: true, video: true };
-  var VALID_TYPES = { comic: true, novel: true, video: true, mixed: true };
+  var CONCRETE_TYPES = makeLookup(['comic', 'novel', 'video']);
+  var VALID_TYPES = makeLookup(['comic', 'novel', 'video', 'mixed']);
   var KEY_RE = /^[a-z0-9][a-z0-9_-]{1,31}$/;
-  var RESERVED_KEYS = {
-    jm: true,
-    local: true,
-    system: true,
-    builtin: true,
-    default: true,
-    con: true,
-    prn: true,
-    aux: true,
-    nul: true,
-    com1: true, com2: true, com3: true, com4: true, com5: true,
-    com6: true, com7: true, com8: true, com9: true,
-    lpt1: true, lpt2: true, lpt3: true, lpt4: true, lpt5: true,
-    lpt6: true, lpt7: true, lpt8: true, lpt9: true
-  };
+  var RESERVED_KEYS = makeLookup([
+    'jm', 'local', 'system', 'builtin', 'default',
+    'con', 'prn', 'aux', 'nul',
+    'com1', 'com2', 'com3', 'com4', 'com5', 'com6', 'com7', 'com8', 'com9',
+    'lpt1', 'lpt2', 'lpt3', 'lpt4', 'lpt5', 'lpt6', 'lpt7', 'lpt8', 'lpt9'
+  ]);
   var STANDARD_ERRORS = {
     CLOUDFLARE: true,
     CONFIRM_REQUIRED: true,

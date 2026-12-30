@@ -345,8 +345,23 @@
     }
 
     if (player && !found.size) {
+      const rawScriptText = (node) => {
+        const out = [];
+        const walk = (raw) => {
+          if (!raw) return;
+          if (typeof raw === 'string') {
+            out.push(raw);
+            return;
+          }
+          if (Array.isArray(raw.c)) {
+            for (let i = 0; i < raw.c.length; i++) walk(raw.c[i]);
+          }
+        };
+        walk(node && node.__raw);
+        return out.join('');
+      };
       for (const scriptEl of player.select('script')) {
-        const code = scriptEl.rawText ? scriptEl.rawText() : scriptEl.text();
+        const code = rawScriptText(scriptEl);
         const sm = String(code || '').match(/\b(?:const|let|var)\s+source\s*=\s*['"](https:\/\/[^'"\s]+\.mp4(?:\?[^'"\s]*)?)['"]/i);
         if (sm) add(sm[1], '');
       }
@@ -950,7 +965,7 @@
         if (subRes.status < 200 || subRes.status >= 300) {
           throw Jmlis.error('HTTP', `操作失败 (HTTP ${subRes.status})`, { statusCode: subRes.status });
         }
-        return { ok: true, subscribed: wantSub, favorited: wantSub };
+        return { ok: true, subscribed: wantSub };
       }
 
       const userEl = doc.selectFirst('input[name="like-user-id"]');

@@ -19,9 +19,11 @@
     return id;
   }
 
-  function safeUrl(raw) {
+  function safeHttps(raw) {
     const u = Jmlis.url.parse(String(raw || '').trim(), BASE);
-    return u && (u.protocol === 'https:' || u.protocol === 'http:') ? u.href : '';
+    if (!u || u.protocol !== 'https:' || u.username || u.password) return '';
+    if (u.port && u.port !== '443') return '';
+    return u.href;
   }
 
   Jmlis.register({
@@ -32,28 +34,31 @@
     minAppVersion: '3.0.0',
     // maxAppVersion: '4.0.0', // 可选：上限版本（不含）
     type: 'comic',
-    category: 'doujin', // doujin / manga / gallery / other
+    category: 'doujin', // doujin / gallery / illustration / other
     language: 'zh',
     color: '#E86F9C',
     description: '示例漫画源插件模板（请替换为实际描述）',
     homepage: BASE,
-    // 必须列出插件会访问的所有公网域名，禁止 localhost/内网 IP
+    // 必须列出所有 this.http.* 请求与过盾/登录 WebView 会访问的公网域名（父域后缀匹配，禁止 IP/内网）
     domains: ['comic.example.com'],
     network: {
-      mode: 'native', // native（原生 HTTP）或 browser（需要过盾/CF 挑战时使用）
+      mode: 'native', // native（默认）或 browser（标记需 CF 挑战；交互 WebView 过盾后自动同步 Cookie/UA）
       vpnHint: false,
-      // headers: { 'User-Agent': '...' },
+      // headers: { 'Accept-Language': 'zh-CN,zh;q=0.9' }, // 注意：勿硬编码 UA/Cookie 以免覆盖过盾态
     },
     // 图片请求默认附加请求头（常用于防盗链 Referer）
     imageHeaders: { Referer: `${BASE}/` },
-    // 可选：需要站点登录态（Cookie 或 JWT）时取消注释
+    // 可选：需要站点登录态（Cookie 或账号密码）时取消注释
     // account: {
     //   type: 'cookies',
-    //   title: '站点账号',
-    //   required: false,
     //   loginUrl: `${BASE}/login`,
     //   cookieUrl: `${BASE}/`,
     //   requiredCookies: [],
+    // },
+    // 或账号密码登录（需同步实现下方 login({ username, password }) 方法；UI 固定传 username/password）：
+    // account: {
+    //   type: 'password',
+    //   fields: ['username', 'password'],
     // },
     // 可选：图片字节解密配置（目前客户端内置 xor / aes-cbc）
     // imageDecrypt: { type: 'xor', keyBase64: '...' },
@@ -91,7 +96,25 @@
           { value: 'hot', label: '热门' },
         ],
       },
+      // 可选：级联动态筛选示例（子级声明 dependsOn，客户端会自动传入 req.values 并在父级变更时重置刷新）
+      // {
+      //   key: 'category',
+      //   label: '分类',
+      //   default: '',
+      //   dynamic: true,
+      //   dependsOn: ['sort'],
+      //   options: [{ value: '', label: '全部' }],
+      // },
     ],
+
+    // 可选：动态/级联筛选候选（req = { scope, feed?, filter, values? }）
+    // async filterOptions(req = {}) {
+    //   if (req.filter === 'category') {
+    //     const sort = (req.values && req.values.sort) || 'new';
+    //     return [{ value: '', label: `全部（${sort}）` }];
+    //   }
+    //   return [];
+    // },
 
     // 可选：插件初始化（可从 this.store 读取历史线路或配置）
     async init() {
@@ -114,7 +137,7 @@
         return {
           id: assertId(a.attr('data-id')),
           title: Jmlis.utils.collapseWhitespace(a.text()),
-          cover: img ? safeUrl(img.attr('data-src') || img.attr('src')) : '',
+          cover: img ? safeHttps(img.attr('data-src') || img.attr('src')) : '',
           pages: undefined,
           category: '',
           language: 'zh',
@@ -177,7 +200,7 @@
       this.http.ensureOk(res);
       const doc = await Jmlis.html.parse(res.body);
       const pages = doc.select('.reader img').map((img, idx) => ({
-        token: safeUrl(img.attr('data-src') || img.attr('src')),
+        token: safeHttps(img.attr('data-src') || img.attr('src')),
         width: undefined,
         height: undefined,
         cacheKey: `example_comic:${cid}:${idx}`,
@@ -188,7 +211,7 @@
 
     // 单页图片真实地址解析（retry > 0 时可刷新过期地址或切换节点）
     async resolveImage(req = {}) {
-      const url = safeUrl(req.token);
+      const url = safeHttps(req.token);
       if (!url) throw Jmlis.error('NOT_FOUND', '图片地址无效');
       return {
         url,
@@ -197,6 +220,13 @@
     },
 
     // ===== 可选：原站账号、书架与收藏互动（实现后客户端会自动点亮对应入口） =====
+    // async login({ username, password } = {}) {
+    //   // 仅用于 account.type === 'password'；将 token 存入 __auth_* 加密存储键
+    //   if (!username || !password) throw Jmlis.error('LOGIN_REQUIRED', '请输入账号和密码');
+    //   // await this.store.set('__auth_access_token', token);
+    //   return { ok: true, username };
+    // },
+    //
     // async checkAccount() {
     //   // 未登录返回 { loggedIn: false }；已登录返回 { loggedIn: true, username: '昵称' }
     //   return { loggedIn: false };

@@ -81,6 +81,36 @@
         { value: '1', label: '包含已删除' },
       ],
     },
+    {
+      key: 'disableLanguage',
+      label: '语言排除规则',
+      type: 'select',
+      default: '',
+      options: [
+        { value: '', label: '遵循站点设置' },
+        { value: '1', label: '忽略过滤' },
+      ],
+    },
+    {
+      key: 'disableUploader',
+      label: '上传者排除规则',
+      type: 'select',
+      default: '',
+      options: [
+        { value: '', label: '遵循站点设置' },
+        { value: '1', label: '忽略过滤' },
+      ],
+    },
+    {
+      key: 'disableTags',
+      label: '标签排除规则',
+      type: 'select',
+      default: '',
+      options: [
+        { value: '', label: '遵循站点设置' },
+        { value: '1', label: '忽略过滤' },
+      ],
+    },
   ];
   const rankingPeriod = {
     key: 'period',
@@ -518,7 +548,7 @@
     apiVersion: 1,
     key: 'ehentai',
     name: 'E-Hentai',
-    version: '1.0.1',
+    version: '1.0.2',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'doujin',
@@ -766,7 +796,7 @@
       const request = req || {};
       this._ensure();
       if (feedKey === 'category') {
-        return this.search({ keyword: '', page: request.page, cursor: request.cursor, filters: request.options || {} });
+        return this.search({ keyword: '', page: request.page, cursor: request.cursor, filters: request.options || {}, common: request.common });
       }
       const page = Math.max(1, request.page || 1);
       if (feedKey === 'popular') {
@@ -780,7 +810,7 @@
         const res = await this.listPage(await this.siteBase(), '/toplist.php', params, page, request.options || {});
         return Object.assign(res, { hasNext: res.hasNext && page < 200, cursor: null, totalPages: 200 });
       }
-      return this.search({ keyword: '', page, cursor: request.cursor, filters: request.options || {} });
+      return this.search({ keyword: '', page, cursor: request.cursor, filters: request.options || {}, common: request.common });
     },
 
     searchParams(req) {

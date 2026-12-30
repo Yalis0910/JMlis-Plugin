@@ -1,0 +1,765 @@
+(() => {
+  'use strict';
+
+  const SITE = {
+    key: 'feedheiliao',
+    name: '黑料网',
+    homepage: 'https://155.fun',
+    home: 'https://heiliao.com',
+    domain: 'heiliao.com',
+    archive: true,
+    articleTags: false,
+    release: 'https://www.heiliao88.com/',
+    releaseSelector: '.tz-lines a.tz-line[href], a.line-long[href]',
+    hostPattern: /^(?:www\.)?heiliao[0-9]*\.com$/i,
+    linkPattern: '(?:www\\.)?heiliao[0-9]*\\.com',
+  };
+
+  // UTF-8 bytes of the site's public AES-CBC image key/iv encoded as Base64
+  const IMAGE_DECRYPT_KEY_B64 = 'ZjVkOTY1ZGY3NTMzNjI3MA==';
+  const IMAGE_DECRYPT_IV_B64 = 'OTdiNjAzOTRhYmMyZmJlMQ==';
+
+  const CATALOG_TTL_MS = 120000;
+  const ORIGIN_CACHE_TTL_MS = 10 * 60 * 1000;
+  const ORIGIN_STORE_KEY = 'resolved_origin';
+  const MAX_BODY_CHARS = 2097152;
+  const BODY_SELECTOR = '.detail-page .editormd-preview';
+  const IGNORED_TAGS = new Set(['script', 'style', 'iframe', 'nav', 'form', 'template', 'noscript', 'svg']);
+  const IGNORED_CLASSES = new Set([
+    'post-actions', 'post-near', 'hot-news-section', 'content-tabs',
+    'tags', 'article-download', 'article-ads-btn', 'txt-apps',
+  ]);
+  const PARAGRAPH_RE = /^(?:p|blockquote|h[1-6]|li|figcaption)$/i;
+  const ARTICLE_ID_RE = /^[1-9]\d{0,14}$/;
+  const VIDEO_ID_RE = /^[1-9]\d{0,20}(?:_\d{1,8})?$/;
+  const ARCHIVE_PATH_RE = /^\/archives\/([1-9]\d{0,14})(?:\.html|\/)$/i;
+  const PLACEHOLDER_IMG_RE = /\/(?:zw|placeholder)\.(?:png|gif)/i;
+
+  const TAG_PAGE_OPTIONS = Array.from({ length: 20 }, (_, i) => ({
+    value: String(i + 1),
+    label: `第 ${i + 1} 页`,
+  }));
+
+  const catalogCache = new Map();
+  let cachedOrigin = '';
+  let cachedOriginAt = 0;
+
+  function hasOwn(obj, key) {
+    return Boolean(obj) && Object.prototype.hasOwnProperty.call(obj, key);
+  }
+
+  function hasClass(raw, cls) {
+    const val = raw && raw.a && raw.a['class'];
+    if (!val) return false;
+    return (` ${String(val).replace(/\s+/g, ' ').trim()} `).indexOf(` ${cls} `) >= 0;
+  }
+
+  function isBadHostname(host) {
+    const h = String(host || '').toLowerCase();
+    if (!h || !h.includes('.') || h.includes(' ') || h.includes('/')) return true;
+    if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) return true;
+    if (h.startsWith('[')) return true;
+    return false;
+  }
+
+  function parsePublicHttpsUrl(raw, base, allowedDomain) {
+    const str = String(raw == null ? '' : raw).trim();
+    if (!str || /[\x00-\x1f\x7f\\]/.test(str)) return null;
+    const u = Jmlis.url.parse(str, base);
+    if (!u || u.protocol !== 'https:') return null;
+    if (u.username || u.password || u.port) return null;
+    if (isBadHostname(u.hostname)) return null;
+    if (allowedDomain) {
+      const d = String(allowedDomain).toLowerCase();
+      const h = u.hostname.toLowerCase();
+      if (h !== d && !h.endsWith('.' + d)) return null;
+    }
+    u.hash = '';
+    return u;
+  }
+
+  const MIRROR_DOMAINS = [
+    'fsanc.vmxubxew.cc',
+    'hl0e5.jzixdlcj.cc',
+    'd2cdrnnb9hl2mq.cloudfront.net',
+  ];
+  const DECLARED_DOMAINS = [
+    SITE.domain,
+    'www.heiliao88.com',
+    'heiliao88.com',
+    '155.fun',
+    ...MIRROR_DOMAINS,
+  ];
+
+  function isDeclaredDomain(hostname) {
+    const h = String(hostname || '').toLowerCase();
+    return DECLARED_DOMAINS.some((d) => h === d || h.endsWith('.' + d));
+  }
+
+  function isContentHost(hostname) {
+    const h = String(hostname || '').toLowerCase();
+    if (!isDeclaredDomain(h)) return false;
+    return SITE.hostPattern.test(h) || MIRROR_DOMAINS.includes(h);
+  }
+
+  function isAcceptedOrigin(origin) {
+    const u = Jmlis.url.parse(String(origin || ''));
+    if (!u || u.protocol !== 'https:' || u.username || u.password || u.port) return false;
+    return isContentHost(u.hostname);
+  }
+
+  function isRetryableError(err) {
+    if (!err) return false;
+    const code = String(err.code || '').toUpperCase();
+    if (code === 'TIMEOUT' || code === 'NETWORK' || code === 'CLOUDFLARE') return true;
+    const status = Number(err.statusCode || (err.extra && err.extra.statusCode) || 0);
+    return status === 403 || status === 502 || status === 503 || status === 504;
+  }
+
+  async function verifyHomepage(body) {
+    if (typeof body !== 'string' || body.length > MAX_BODY_CHARS) return false;
+    const doc = await Jmlis.html.parse(body);
+    return Boolean(doc.selectFirst('a.category-nav__link')) &&
+      Boolean(doc.selectFirst('.video-item a[href*="/archives/"]'));
+  }
+
+  async function discoverOrigins(ctx) {
+    const res = await ctx.http.get(SITE.release, { followRedirects: false, timeout: 15000 });
+    ctx.http.ensureOk(res);
+    if (res.url !== SITE.release || typeof res.body !== 'string' || res.body.length > MAX_BODY_CHARS) {
+      throw Jmlis.error('PARSE', '加载失败');
+    }
+    const doc = await Jmlis.html.parse(res.body);
+    const found = new Set();
+    for (const node of doc.select(SITE.releaseSelector)) {
+      const href = node.attr('href');
+      if (!href) continue;
+      const candidate = Jmlis.url.parse(href, SITE.release);
+      if (!candidate) continue;
+      if (candidate.protocol === 'https:' && !candidate.username && !candidate.password && !candidate.port &&
+          candidate.pathname === '/' && !candidate.search && !candidate.hash &&
+          isContentHost(candidate.hostname)) {
+        found.add(candidate.origin);
+      }
+    }
+    return Array.from(found);
+  }
+
+  async function getCurrentOrigin(ctx) {
+    const now = Date.now();
+    if (cachedOrigin && now - cachedOriginAt < ORIGIN_CACHE_TTL_MS && isAcceptedOrigin(cachedOrigin)) {
+      return cachedOrigin;
+    }
+    try {
+      const stored = await ctx.store.get(ORIGIN_STORE_KEY);
+      if (typeof stored === 'string' && isAcceptedOrigin(stored)) {
+        cachedOrigin = stored;
+        cachedOriginAt = now;
+        return stored;
+      }
+    } catch (_) {}
+    cachedOrigin = SITE.home;
+    cachedOriginAt = now;
+    return SITE.home;
+  }
+
+  async function setCurrentOrigin(ctx, origin) {
+    cachedOrigin = origin;
+    cachedOriginAt = Date.now();
+    try {
+      await ctx.store.set(ORIGIN_STORE_KEY, origin);
+    } catch (_) {}
+  }
+
+  async function requestWithResolver(ctx, path, opts) {
+    const reqOpts = Object.assign({ timeout: 20000 }, opts || {});
+    const primary = await getCurrentOrigin(ctx);
+    const firstUrl = Jmlis.url.resolve(primary, path);
+    try {
+      const response = await ctx.http.get(firstUrl, reqOpts);
+      ctx.http.ensureOk(response);
+      return { response, origin: primary };
+    } catch (err) {
+      if (!isRetryableError(err) || !SITE.release) throw err;
+      let candidates = [];
+      try {
+        candidates = await discoverOrigins(ctx);
+      } catch (_) {
+        candidates = [];
+      }
+      for (const mirror of MIRROR_DOMAINS) {
+        const origin = 'https://' + mirror;
+        if (!candidates.includes(origin)) candidates.push(origin);
+      }
+      if (primary !== SITE.home && !candidates.includes(SITE.home)) {
+        candidates.push(SITE.home);
+      }
+      for (const candidate of candidates) {
+        if (candidate === primary || !isAcceptedOrigin(candidate)) continue;
+        try {
+          const homeRes = await ctx.http.get(candidate + '/', { timeout: 12000 });
+          if (homeRes.status < 200 || homeRes.status >= 300) continue;
+          if (!(await verifyHomepage(homeRes.body))) continue;
+          const targetUrl = Jmlis.url.resolve(candidate, path);
+          const targetRes = path === '/' ? homeRes : await ctx.http.get(targetUrl, reqOpts);
+          ctx.http.ensureOk(targetRes);
+          await setCurrentOrigin(ctx, candidate);
+          return { response: targetRes, origin: candidate };
+        } catch (_) {
+          // Try next candidate origin.
+        }
+      }
+      throw err;
+    }
+  }
+
+  function imageUrl(value, base) {
+    if (!value) return '';
+    const u = Jmlis.url.parse(String(value).trim(), base);
+    if (!u) return '';
+    let candidateHref = u.href;
+    if (SITE.archive && u.origin === SITE.home && base !== SITE.home && !u.username && !u.password) {
+      const line = Jmlis.url.parse(base);
+      if (line && line.protocol === 'https:' && !line.port && isContentHost(line.hostname)) {
+        candidateHref = line.origin + u.pathname + (u.search || '');
+      }
+    }
+    const parsed = parsePublicHttpsUrl(candidateHref, base);
+    return parsed ? parsed.href : '';
+  }
+
+  function idValue(value) {
+    const id = String(value == null ? '' : value).trim();
+    if (!ARTICLE_ID_RE.test(id)) throw Jmlis.error('NOT_FOUND', '内容不存在');
+    return id;
+  }
+
+  function validTagPath(pathname) {
+    if (typeof pathname !== 'string' || !/^\/tag\/[^/]+\/$/.test(pathname)) return false;
+    try {
+      const name = decodeURIComponent(pathname.slice(5, -1));
+      return Boolean(name) && name.length <= 200 && !/[\/\\\x00-\x1f\x7f]/.test(name);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function articlePath(id) {
+    return '/archives/' + id + '/';
+  }
+
+  function pageValue(value) {
+    const raw = value === undefined ? 1 : value;
+    const page = Number(raw);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 100000) {
+      throw Jmlis.error('CONFIG', '访问受限');
+    }
+    return page;
+  }
+
+  function itemId(href, base) {
+    if (!href) return '';
+    const u = Jmlis.url.parse(String(href).trim(), base);
+    if (!u || u.origin !== base) return '';
+    if (!parsePublicHttpsUrl(u.href, base)) return '';
+    const m = ARCHIVE_PATH_RE.exec(u.pathname);
+    return m ? m[1] : '';
+  }
+
+  function imageFromAttrs(attrs, base) {
+    if (!attrs) return '';
+    const preferred = ['x-bg-loader-url', 'z-bg-loader-url', 'z-image-loader-url', 'data-src', 'data-original', 'src'];
+    for (const name of preferred) {
+      const value = hasOwn(attrs, name) ? String(attrs[name] || '') : '';
+      if (value && !PLACEHOLDER_IMG_RE.test(value)) {
+        const url = imageUrl(value, base);
+        if (url) return url;
+      }
+    }
+    const keys = Object.keys(attrs);
+    for (const key of keys) {
+      const value = String(attrs[key] || '');
+      if (/^data-/i.test(key) && /^https:\/\//i.test(value)) {
+        const url = imageUrl(value, base);
+        if (url) return url;
+      }
+    }
+    return '';
+  }
+
+  function imageFromNode(node, base) {
+    if (!node || !node.__raw) return '';
+    return imageFromAttrs(node.__raw.a, base);
+  }
+
+  function isIgnoredRaw(raw) {
+    if (!raw || !raw.t) return false;
+    if (IGNORED_TAGS.has(raw.t)) return true;
+    const cls = raw.a && raw.a['class'];
+    if (!cls) return false;
+    const parts = String(cls).trim().split(/\s+/);
+    for (const part of parts) {
+      if (IGNORED_CLASSES.has(part)) return true;
+    }
+    return false;
+  }
+
+  function isPlayerRaw(raw) {
+    if (!raw || !raw.t) return false;
+    if (hasClass(raw, 'dplayer')) return true;
+    const attrs = raw.a || {};
+    return hasOwn(attrs, 'data-video_id') && (hasOwn(attrs, 'config') || hasOwn(attrs, 'data-config'));
+  }
+
+  function countHttpsLinks(raw) {
+    let count = 0;
+    function walk(node) {
+      if (!node || typeof node === 'string') return;
+      if (node.t === 'a' && node.a && /^https:\/\//i.test(String(node.a.href || ''))) {
+        count++;
+      }
+      const ch = node.c || [];
+      for (let i = 0; i < ch.length; i++) walk(ch[i]);
+    }
+    walk(raw);
+    return count;
+  }
+
+  function parsePlayer(raw, base) {
+    const attrs = raw.a || {};
+    const id = String(attrs['data-video_id'] || '');
+    if (!VIDEO_ID_RE.test(id)) throw Jmlis.error('PARSE', '加载失败');
+    let data;
+    try {
+      data = JSON.parse(attrs['data-config'] || attrs['config'] || '{}');
+    } catch (_) {}
+    const videoObj = data && data.video ? data.video : null;
+    const url = imageUrl(videoObj && videoObj.url, base);
+    const parsedUrl = url ? Jmlis.url.parse(url) : null;
+    const pathname = parsedUrl ? parsedUrl.pathname : '';
+    const format = /\.m3u8$/i.test(pathname) ? 'hls' : (/\.mp4$/i.test(pathname) ? 'mp4' : '');
+    const preview = imageUrl(
+      (videoObj && (videoObj.pic || videoObj.poster)) ||
+      (data && (data.pic || data.poster)) ||
+      attrs['poster'] ||
+      attrs['data-poster'] ||
+      '',
+      base
+    );
+    return { id, url, format, preview };
+  }
+
+  function parseArticleBody(doc, base) {
+    const root = doc.selectFirst(BODY_SELECTOR);
+    if (!root || !root.__raw) throw Jmlis.error('PARSE', '加载失败');
+    const rootRaw = root.__raw;
+    const blocks = [];
+    const videosMap = new Map();
+    const videoOrder = [];
+    const images = [];
+    let ended = false;
+    let pending = '';
+
+    function flush() {
+      const value = pending.replace(/\s+/g, ' ').trim();
+      if (value) blocks.push({ type: 'text', text: value });
+      pending = '';
+    }
+
+    function walk(node, inText, parentIsRoot, inFigure) {
+      if (ended || node == null) return;
+      if (typeof node === 'string') {
+        if (inText) pending += node;
+        return;
+      }
+      if (!node.t || node.t === '#root') return;
+      const attrs = node.a || {};
+      if (hasOwn(attrs, 'data-reading-content-end')) {
+        ended = true;
+        return;
+      }
+      if (isIgnoredRaw(node)) return;
+      const tag = node.t.toLowerCase();
+      if (tag === 'blockquote' && countHttpsLinks(node) > 1) return;
+      if (isPlayerRaw(node)) {
+        flush();
+        const video = parsePlayer(node, base);
+        if (!videosMap.has(video.id)) videoOrder.push(video.id);
+        videosMap.set(video.id, video);
+        blocks.push({ type: 'video', id: video.id, preview: video.preview });
+        return;
+      }
+      if (tag === 'img') {
+        if (!inText && !parentIsRoot && !inFigure) return;
+        flush();
+        const url = imageFromAttrs(attrs, base);
+        if (url) {
+          blocks.push({ type: 'image', url });
+          images.push(url);
+        }
+        return;
+      }
+      if (inText && tag === 'br') {
+        pending += ' ';
+        return;
+      }
+      const isParagraph = PARAGRAPH_RE.test(tag);
+      const nextInFigure = inFigure || tag === 'figure';
+      if (isParagraph) flush();
+      const children = node.c || [];
+      for (let i = 0; i < children.length; i++) {
+        walk(children[i], inText || isParagraph, false, nextInFigure);
+        if (ended) break;
+      }
+      if (isParagraph) flush();
+    }
+
+    const topChildren = rootRaw.c || [];
+    for (let i = 0; i < topChildren.length; i++) {
+      if (typeof topChildren[i] === 'string') continue;
+      walk(topChildren[i], false, true, false);
+      if (ended) break;
+    }
+
+    const videoList = videoOrder.map((vid) => videosMap.get(vid)).filter(Boolean);
+    return { root, blocks, images, videos: videosMap, videoList };
+  }
+
+  function parseCards(doc, base, page, isSearch) {
+    const items = [];
+    const seen = new Set();
+    for (const card of doc.select('.video-item, a.result-item[href*="/archives/"]')) {
+      const link = card.tag === 'a' && card.attr('href') ? card : card.selectFirst('a[href*="/archives/"]');
+      const id = itemId(link ? link.attr('href') : '', base);
+      const titleEl = card.selectFirst('.title, .result-title');
+      const title = titleEl ? titleEl.text() : '';
+      if (!id || !title || seen.has(id)) continue;
+      seen.add(id);
+      const img = card.selectFirst('[x-bg-loader-url], [z-bg-loader-url], [z-image-loader-url], img');
+      const cover = img
+        ? (imageFromNode(img, base) ||
+          ['x-bg-loader-url', 'z-bg-loader-url', 'z-image-loader-url'].map((k) => imageUrl(img.attr(k), base)).find(Boolean) ||
+          '')
+        : '';
+      items.push({
+        id,
+        title,
+        cover,
+        mediaType: 'comic',
+      });
+    }
+    if (isSearch && items.length === 0 &&
+        !doc.selectFirst('.search-ssr, .result-item, .video-item') &&
+        doc.selectFirst('.search-result-page .result-nodata, .search-empty, .empty-result')) {
+      return { items: [], page, hasNext: false };
+    }
+    if (items.length === 0 &&
+        !doc.selectFirst('.pagination, .tag-main-list, .video-list') &&
+        !(isSearch && doc.selectFirst('a.category-nav__link'))) {
+      throw Jmlis.error('PARSE', '加载失败');
+    }
+    const hasNext = Boolean(doc.selectFirst('link[rel="next"], .pagination a.next, a[rel="next"]'));
+    return { items, page, hasNext };
+  }
+
+  function normalizeSelectedValues(raw) {
+    if (raw == null || raw === '') return [];
+    if (typeof raw === 'string') return raw.trim() ? [raw.trim()] : [];
+    if (Array.isArray(raw)) {
+      if (raw.some((v) => typeof v !== 'string')) throw Jmlis.error('CONFIG', '访问受限');
+      return raw.map((v) => v.trim()).filter(Boolean);
+    }
+    throw Jmlis.error('CONFIG', '访问受限');
+  }
+
+  async function fetchDocument(ctx, path) {
+    const { response, origin } = await requestWithResolver(ctx, path, { timeout: 20000 });
+    const doc = await Jmlis.html.parse(response.body);
+    return { doc, origin };
+  }
+
+  async function fetchCatalog(ctx, kind, page) {
+    const p = page || 1;
+    const cacheKey = `${kind}:${p}`;
+    const cached = catalogCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < CATALOG_TTL_MS) {
+      return cached.values;
+    }
+    const tagsPath = p === 1 ? '/tags/' : `/tags/page/${p}/`;
+    const { doc, origin: base } = await fetchDocument(ctx, kind === 'category' ? '/' : tagsPath);
+    const selector = kind === 'category' ? 'a.category-nav__link' : 'a[href*="/tag/"]';
+    const pattern = kind === 'category' ? /^\/[a-z0-9_-]+\/$/i : /^\/tag\/[^/]+\/$/i;
+    const found = new Map();
+    for (const node of doc.select(selector)) {
+      const href = node.attr('href');
+      if (!href) continue;
+      const u = Jmlis.url.parse(href, base);
+      if (!u || u.origin !== base || u.search || u.hash) continue;
+      if (!pattern.test(u.pathname)) continue;
+      const label = node.text() || Jmlis.utils.collapseWhitespace(node.attr('title') || '');
+      if (label && label.length <= 256 && !/[\x00-\x1f\x7f]/.test(label)) {
+        found.set(u.pathname, label);
+      }
+    }
+    const values = Array.from(found, ([value, label]) => ({ value, label }));
+    if (!values.length || values.length > 500) throw Jmlis.error('PARSE', '加载失败');
+    catalogCache.set(cacheKey, { at: Date.now(), values });
+    return values;
+  }
+
+  Jmlis.register({
+    apiVersion: 1,
+    key: SITE.key,
+    name: SITE.name,
+    version: '1.0.0',
+    minAppVersion: '3.1.1',
+    type: 'mixed',
+    mediaTypes: ['comic', 'video'],
+    category: 'feed',
+    language: 'zh',
+    color: '#488A7B',
+    description: '吃瓜图文，支持分类、标签、搜索与视频',
+    homepage: SITE.homepage,
+    domains: DECLARED_DOMAINS,
+    network: { mode: 'native', vpnHint: true },
+    imageDecrypt: {
+      type: 'aes-cbc',
+      keyBase64: IMAGE_DECRYPT_KEY_B64,
+      ivBase64: IMAGE_DECRYPT_IV_B64,
+    },
+    media: { mode: 'native', scope: 'session', origin: SITE.home },
+    linkPatterns: [SITE.linkPattern + '/archives/([1-9]\\d{0,14})(?:\\.html|/)(?:[?#]|$)'],
+    idPattern: '^([1-9]\\d{0,14})$',
+    defaultFeed: 'recommend',
+    feeds: [
+      { key: 'recommend', label: '推荐', layout: 'grid' },
+      {
+        key: 'category',
+        label: '分类',
+        layout: 'grid',
+        options: [
+          { key: 'category', label: '分类', default: '', dynamic: true, options: [] },
+        ],
+      },
+      {
+        key: 'tag',
+        label: '标签',
+        layout: 'grid',
+        options: [
+          { key: 'tagPage', label: '标签页', default: '1', options: TAG_PAGE_OPTIONS },
+          { key: 'tag', label: '标签', default: '', dynamic: true, dependsOn: ['tagPage'], options: [] },
+        ],
+      },
+    ],
+    searchHint: '搜索黑料网图文或视频',
+
+    async filterOptions(req) {
+      const request = req && typeof req === 'object' ? req : {};
+      const values = request.values && typeof request.values === 'object' ? request.values : {};
+      if (request.scope !== 'feed' || !['category', 'tag'].includes(request.filter) || request.feed !== request.filter) {
+        throw Jmlis.error('CONFIG', '访问受限');
+      }
+      const choices = await fetchCatalog(this, request.filter, request.filter === 'tag' ? pageValue(values.tagPage) : 1);
+      return [{ value: '', label: '全部' }, ...choices];
+    },
+
+    async feed(key, req = {}) {
+      const opts = req && typeof req === 'object' ? req : {};
+      const page = pageValue(opts.page);
+      const options = opts.options && typeof opts.options === 'object' ? opts.options : {};
+      const cursor = opts.cursor;
+
+      if (key === 'category' || key === 'tag') {
+        const selected = normalizeSelectedValues(options[key]);
+        if (selected.length > 0) {
+          const choices = await fetchCatalog(this, key, key === 'tag' ? pageValue(options.tagPage) : 1);
+          if (selected.some((v) => !choices.some((c) => c.value === v))) {
+            throw Jmlis.error('CONFIG', '访问受限');
+          }
+          const paths = Array.from(new Set(selected));
+          if (paths.length === 1) {
+            const targetPath = paths[0] + (page === 1 ? '' : `page/${page}/`);
+            const { doc, origin } = await fetchDocument(this, targetPath);
+            return parseCards(doc, origin, page, false);
+          }
+          let state = { paths, pages: paths.map(() => 1), seen: [] };
+          if (cursor) {
+            try {
+              state = JSON.parse(cursor);
+            } catch (_) {
+              throw Jmlis.error('CONFIG', '访问受限');
+            }
+            if (JSON.stringify(state.paths) !== JSON.stringify(paths) ||
+                !Array.isArray(state.pages) || state.pages.length !== paths.length ||
+                state.pages.some((p) => !Number.isSafeInteger(p) || p < 0 || p > 10000) ||
+                !Array.isArray(state.seen) || state.seen.some((id) => !ARTICLE_ID_RE.test(id))) {
+              throw Jmlis.error('CONFIG', '访问受限');
+            }
+          } else if (page !== 1) {
+            throw Jmlis.error('CONFIG', '访问受限');
+          }
+          const seen = new Set(state.seen);
+          const positivePages = state.pages.filter((p) => p > 0);
+          if (!positivePages.length) return { items: [], page, hasNext: false };
+          const nextPage = Math.min(...positivePages);
+          const branch = state.pages.findIndex((p) => p > 0 && p === nextPage);
+          if (branch < 0) return { items: [], page, hasNext: false };
+          const branchPage = state.pages[branch];
+          const branchPath = paths[branch] + (branchPage === 1 ? '' : `page/${branchPage}/`);
+          const { doc, origin } = await fetchDocument(this, branchPath);
+          const result = parseCards(doc, origin, page, false);
+          const items = [];
+          for (const item of result.items) {
+            if (!seen.has(item.id)) {
+              seen.add(item.id);
+              items.push(item);
+            }
+          }
+          state.pages[branch] = result.hasNext ? branchPage + 1 : 0;
+          state.seen = Array.from(seen);
+          const hasNext = state.pages.some((p) => p > 0);
+          return { items, page, hasNext, cursor: hasNext ? JSON.stringify(state) : undefined };
+        }
+      } else if (key !== 'recommend') {
+        throw Jmlis.error('CONFIG', '访问受限');
+      }
+
+      const path = page === 1 ? '/' : `/page/${page}/`;
+      const { doc, origin } = await fetchDocument(this, path);
+      return parseCards(doc, origin, page, false);
+    },
+
+    async search(req = {}) {
+      const opts = req && typeof req === 'object' ? req : {};
+      const page = pageValue(opts.page);
+      const keyword = String(opts.keyword || '').trim();
+      if (!keyword || keyword.length > 200) throw Jmlis.error('CONFIG', '访问受限');
+      const mediaType = String(opts.mediaType || '').trim().toLowerCase();
+      if (mediaType && mediaType !== 'comic' && mediaType !== 'video') {
+        return { items: [], page, hasNext: false };
+      }
+      const path = `/search/${encodeURIComponent(keyword)}/${page === 1 ? '' : `page/${page}/`}`;
+      const { doc, origin } = await fetchDocument(this, path);
+      return parseCards(doc, origin, page, true);
+    },
+
+    async detail(workId) {
+      const id = idValue(workId);
+      const path = articlePath(id);
+      const { doc, origin: base } = await fetchDocument(this, path);
+      const titleEl = doc.selectFirst('h1.detail-title');
+      const title = titleEl ? titleEl.text() : '';
+      const parsed = parseArticleBody(doc, base);
+      if (!title || !parsed.blocks.length) throw Jmlis.error('PARSE', '加载失败');
+
+      const tagItems = [];
+      const seenPaths = new Set();
+      const seenNames = new Set();
+      for (const node of parsed.root.select('.tags a[href*="/tag/"]')) {
+        const href = node.attr('href');
+        const name = node.text();
+        if (!href || !name || name.length > 256 || /[\x00-\x1f\x7f]/.test(name)) continue;
+        const tag = Jmlis.url.parse(href, base);
+        if (!tag || tag.protocol !== 'https:' || tag.origin !== base ||
+            tag.username || tag.password || tag.port || tag.search || tag.hash ||
+            !validTagPath(tag.pathname)) {
+          continue;
+        }
+        const nameKey = name.toLowerCase();
+        if (seenPaths.has(tag.pathname) || seenNames.has(nameKey)) continue;
+        seenPaths.add(tag.pathname);
+        seenNames.add(nameKey);
+        tagItems.push({ name, keyword: name });
+      }
+
+      const description = parsed.blocks
+        .filter((b) => b.type === 'text')
+        .map((b) => b.text)
+        .join('\n\n');
+
+      const chapters = [];
+      if (parsed.images.length > 0) {
+        chapters.push({
+          id: 'images',
+          title: parsed.images.length > 1 ? `图集（${parsed.images.length}P）` : '图集',
+          mediaType: 'comic',
+        });
+      }
+      for (let i = 0; i < parsed.videoList.length; i++) {
+        const v = parsed.videoList[i];
+        chapters.push({
+          id: `video:${v.id}`,
+          title: parsed.videoList.length > 1 ? `视频 ${i + 1}` : '视频',
+          mediaType: 'video',
+        });
+      }
+
+      const metaImage = doc.selectFirst('meta[itemprop="image"]');
+      const standardCover = metaImage ? imageUrl(metaImage.attr('content'), base) : '';
+      const firstVideoPreview = parsed.videoList.length ? parsed.videoList[0].preview : '';
+      const cover = standardCover || parsed.images[0] || firstVideoPreview || '';
+      const metaDate = doc.selectFirst('meta[itemprop="datePublished"]');
+      const uploaded = metaDate ? String(metaDate.attr('content') || '') : '';
+      const workMediaType = parsed.images.length > 0
+        ? 'comic'
+        : (parsed.videoList.length > 0 ? 'video' : 'comic');
+
+      const result = {
+        id,
+        mediaType: workMediaType,
+        title,
+        cover,
+        url: base + path,
+        description,
+        uploaded,
+        tags: tagItems.length ? [{ label: '标签', tags: tagItems }] : [],
+        chapters,
+      };
+      if (parsed.images.length > 0) result.pages = parsed.images.length;
+      if (chapters.length === 1) result.singleChapterId = chapters[0].id;
+      return result;
+    },
+
+    async chapter(workId) {
+      const id = idValue(workId);
+      const { doc, origin: base } = await fetchDocument(this, articlePath(id));
+      const parsed = parseArticleBody(doc, base);
+      if (!parsed.images.length) {
+        throw Jmlis.error('NOT_FOUND', '该文章不包含图片');
+      }
+      return {
+        pages: parsed.images.map((url) => ({ url })),
+      };
+    },
+
+    async videos(workId, chapterId) {
+      const id = idValue(workId);
+      const { doc, origin: base } = await fetchDocument(this, articlePath(id));
+      const parsed = parseArticleBody(doc, base);
+      let episode = String(chapterId == null ? '' : chapterId).trim();
+      if (episode.startsWith('video:')) episode = episode.slice(6);
+
+      let video = null;
+      if (!episode || episode === '_' || episode === id) {
+        video = parsed.videoList.find((v) => Boolean(v.format)) || null;
+      } else {
+        if (!VIDEO_ID_RE.test(episode)) throw Jmlis.error('NOT_FOUND', '内容不存在');
+        video = parsed.videos.get(episode) || null;
+      }
+
+      if (!video || !video.format || !video.url) {
+        throw Jmlis.error('UNSUPPORTED', '该媒体暂不支持，请在原站打开');
+      }
+      const source = {
+        quality: 0,
+        label: '原画',
+        url: video.url,
+        format: video.format,
+        preferred: true,
+      };
+      source.headers = { Referer: base + articlePath(id) };
+      return [source];
+    },
+  });
+})();

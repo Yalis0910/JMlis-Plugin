@@ -15,12 +15,16 @@ Jmlis.register({
   minAppVersion: '3.1.1',
   type: 'mixed',
   mediaTypes: ['comic', 'novel', 'video'],
+  // 吃瓜图文/资讯混排源可将 category 设为 'feed'，长段多行 description 会自动渲染为可复制正文卡片
   category: 'other',
   language: 'zh',
   color: '#2F585C',
   description: '混合源插件模板：同时包含漫画、小说与视频',
   homepage: 'https://example.com',
+  // 注意：客户端会严格校验所有 this.http.* 请求域名（含镜像域与第三方嵌入页）
   domains: ['example.com'],
+  // 可选：若站点图片为 AES-CBC / XOR 加密，必须传入 Base64 编码的 keyBase64 / ivBase64
+  // imageDecrypt: { type: 'aes-cbc', keyBase64: '...', ivBase64: '...' },
   network: { mode: 'native', vpnHint: false },
   defaultFeed: 'all',
   feeds: [
@@ -28,9 +32,25 @@ Jmlis.register({
     { key: 'comic', label: '漫画', mediaType: 'comic', layout: 'grid' },
     { key: 'novel', label: '小说', mediaType: 'novel', layout: 'list' },
     { key: 'video', label: '视频', mediaType: 'video', layout: 'grid' }
+    // 可选：级联动态筛选示例（如标签页码 -> 动态标签列表）
+    // {
+    //   key: 'tag',
+    //   label: '标签',
+    //   layout: 'grid',
+    //   options: [
+    //     { key: 'tagPage', label: '标签页', default: '1', options: [{ value: '1', label: '第 1 页' }] },
+    //     { key: 'tag', label: '标签', default: '', dynamic: true, dependsOn: ['tagPage'], options: [] }
+    //   ]
+    // }
   ],
   searchHint: '搜索漫画、小说或视频',
   browseLayout: 'grid',
+
+  // 可选：级联筛选回调，父级切换时客户端会传入 req.values 并重置子项
+  // async filterOptions(req) {
+  //   const page = (req && req.values && req.values.tagPage) || '1';
+  //   return [{ value: '', label: `全部（第 ${page} 页）` }];
+  // },
 
   async feed(feedKey, req) {
     const page = (req && req.page) || 1;
@@ -85,8 +105,12 @@ Jmlis.register({
       mediaType: 'comic',
       title: '示例漫画作品',
       cover: 'https://example.com/c1.jpg',
-      description: '漫画详情说明',
-      chapters: [{ id: `${id}:ch1`, title: '第 1 话' }]
+      // 含换行或超过 140 字符时自动显示为可复制的多段正文卡片（超过 600 字符可展开/收起）
+      description: '漫画详情说明\n\n若单作品同时包含图集与视频，可在 chapters 每项指定 mediaType，客户端会自动汇总类型与图标。',
+      chapters: [
+        { id: `${id}:ch1`, title: '第 1 话', mediaType: 'comic' }
+        // { id: `${id}:ep1`, title: '配套视频', mediaType: 'video' }
+      ]
     };
   },
 

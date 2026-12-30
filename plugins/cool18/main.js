@@ -106,11 +106,16 @@
   }
 
   function stripHtmlToText(rawHtml) {
-    return Jmlis.utils.collapseWhitespace(
-      String(rawHtml || '')
-        .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<[^>]+>/g, ' ')
-    );
+    return String(rawHtml || '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/?(?:p|div|li|blockquote)\b[^>]*>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .map((line) => Jmlis.utils.collapseWhitespace(line))
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
   }
 
   Jmlis.register({
