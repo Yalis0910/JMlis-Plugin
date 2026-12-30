@@ -156,10 +156,19 @@
     const mediaType = first && first.type === 'video' ? 'video' : 'comic';
     const userName = (p.user && typeof p.user.name === 'string') ? p.user.name : '';
     const userHandle = (p.user && typeof p.user.username === 'string') ? p.user.username : '';
+    const userAvatar = safeUrl(p.user && p.user.avatar_url);
     const bodyText = typeof p.body === 'string' ? p.body : '';
     const published = typeof p.published_at === 'string' ? p.published_at : '';
     const locked = p.visible !== true && !videos.length;
     const images = media.filter((m) => m.type === 'image');
+    let vIdx = 0;
+    const attachments = media.map((m) => ({
+      type: m.type === 'video' ? 'video' : 'image',
+      url: m.type === 'image' ? m.url : undefined,
+      preview: m.preview || m.url || undefined,
+      blurred: Boolean(m.blurred),
+      chapterId: m.type === 'video' ? ('v:' + (vIdx++)) : undefined,
+    }));
 
     return {
       rawId,
@@ -169,6 +178,7 @@
       subtitle: bodyText,
       text: bodyText,
       uploader: userHandle || userName,
+      avatar: userAvatar,
       authors: userName ? [userName] : (userHandle ? [userHandle] : []),
       url: HOME + '/posts/' + rawId,
       date: published,
@@ -178,6 +188,7 @@
       coverAspect: mediaType === 'video' ? 16 / 9 : undefined,
       pages: images.length || undefined,
       media: media.map((m, i) => Object.assign({}, m, { id: String(i) })),
+      attachments,
     };
   }
 
@@ -210,13 +221,24 @@
       .map((p) => ({
         id: p.id,
         mediaType: p.mediaType,
+        detailLayout: 'post',
         title: p.title,
         subtitle: p.subtitle,
+        content: p.text,
         authors: p.authors,
+        author: {
+          name: p.title,
+          handle: p.uploader ? '@' + p.uploader : undefined,
+          avatar: p.avatar || undefined,
+          search: p.uploader ? { keyword: '@' + p.uploader } : undefined,
+        },
         cover: p.cover,
         coverAspect: p.coverAspect,
         pages: p.pages,
         uploaded: p.uploaded,
+        publishedAt: p.date || undefined,
+        media: p.attachments,
+        locked: p.locked,
       }));
 
     const next = d.pagination && d.pagination.next;
@@ -267,7 +289,7 @@
     apiVersion: 1,
     key: 'myfans',
     name: 'myfans.jp',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.1.1',
     type: 'mixed',
     mediaTypes: ['comic', 'video'],
@@ -285,12 +307,16 @@
     ],
     idPattern: '^(?:(?:comic|video):)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$',
     defaultFeed: 'recommend',
+    layout: 'timeline',
+    pagination: 'infinite',
+    detailLayout: 'post',
     feeds: [
-      { key: 'recommend', label: '精选', layout: 'grid' },
+      { key: 'recommend', label: '精选', layout: 'timeline', pagination: 'infinite' },
       {
         key: 'ranking',
         label: '排行榜',
-        layout: 'grid',
+        layout: 'timeline',
+        pagination: 'infinite',
         options: [
           {
             key: 'category',
@@ -427,17 +453,29 @@
       return {
         id: post.id,
         mediaType: post.mediaType,
+        detailLayout: 'post',
         title: post.title,
         subtitle: post.subtitle,
+        content: post.text,
         description: post.locked
           ? (post.text ? post.text + '\n\n（会员内容需在原站授权查看完整版）' : '会员内容需在原站授权查看完整版')
           : post.text,
+        url: post.url,
         authors: post.authors,
+        author: {
+          name: post.title,
+          handle: post.uploader ? '@' + post.uploader : undefined,
+          avatar: post.avatar || undefined,
+          search: post.uploader ? { keyword: '@' + post.uploader } : undefined,
+        },
         uploader: post.uploader,
         cover: post.cover,
         coverAspect: post.coverAspect,
         pages: images.length || undefined,
         uploaded: post.uploaded,
+        publishedAt: post.date || undefined,
+        media: post.attachments,
+        locked: post.locked,
         chapters,
         commentsAvailable: true,
       };

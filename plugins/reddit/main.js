@@ -369,6 +369,17 @@
       : '';
     const score = Number(item && item.score);
     const likes = Number.isFinite(score) && score >= 0 ? String(score) : '';
+    const numComments = Number(item && item.num_comments);
+    const publishedAt = Number.isFinite(createdUtc) && createdUtc > 0
+      ? new Date(createdUtc * 1000).toISOString()
+      : '';
+    let vIdx = 0;
+    const attachments = media.map((m) => ({
+      type: m.type === 'video' ? 'video' : 'image',
+      url: m.type === 'image' ? m.url : undefined,
+      preview: m.preview || (m.type === 'image' ? m.url : undefined),
+      chapterId: m.type === 'video' ? (m.episodeId || ('v:' + (vIdx++))) : undefined,
+    }));
     return {
       id,
       rawId,
@@ -382,10 +393,13 @@
       coverAspect: mediaType === 'video' ? 16 / 9 : undefined,
       pages: images.length || undefined,
       uploaded,
+      publishedAt,
       likes,
+      numComments: Number.isFinite(numComments) && numComments >= 0 ? Math.floor(numComments) : undefined,
       url: HOME + String((item && item.permalink) || ''),
       text,
       media,
+      attachments,
     };
   }
 
@@ -402,14 +416,31 @@
       .map((w) => ({
         id: w.id,
         mediaType: w.mediaType,
+        detailLayout: 'post',
         title: w.title,
         subtitle: w.subtitle,
+        content: w.text,
         authors: w.authors,
+        author: w.uploader
+          ? {
+              name: w.uploader,
+              handle: 'u/' + w.uploader,
+              search: { keyword: 'author:' + w.uploader },
+            }
+          : undefined,
+        community: w.category || undefined,
+        communitySearch: w.category ? { keyword: w.category } : undefined,
         cover: w.cover,
         coverAspect: w.coverAspect,
         pages: w.pages,
         uploaded: w.uploaded,
+        publishedAt: w.publishedAt || undefined,
         likes: w.likes,
+        media: w.attachments,
+        stats: {
+          likes: w.likes || undefined,
+          comments: w.numComments,
+        },
       }));
     const after = (data && data.data && data.data.after) || null;
     const page = Math.max(1, Number((req && req.page) || 1));
@@ -525,7 +556,7 @@
     apiVersion: 1,
     key: 'reddit',
     name: '红迪',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.1.1',
     type: 'mixed',
     mediaTypes: ['comic', 'video'],
@@ -570,9 +601,12 @@
       ],
     },
     defaultFeed: 'recommended',
+    layout: 'timeline',
+    pagination: 'infinite',
+    detailLayout: 'post',
     feeds: [
-      { key: 'recommended', label: '推荐', layout: 'grid' },
-      { key: 'popular', label: '热门', layout: 'grid' },
+      { key: 'recommended', label: '推荐', layout: 'timeline', pagination: 'infinite' },
+      { key: 'popular', label: '热门', layout: 'timeline', pagination: 'infinite' },
     ],
     searchHint: '搜索 Reddit 帖子（需登录）',
     searchFilters: [
@@ -643,17 +677,35 @@
       return {
         id: work.id,
         mediaType: work.mediaType,
+        detailLayout: 'post',
         title: work.title,
         subtitle: work.subtitle,
+        content: work.text,
         description: work.text,
+        url: work.url,
         authors: work.authors,
+        author: work.uploader
+          ? {
+              name: work.uploader,
+              handle: 'u/' + work.uploader,
+              search: { keyword: 'author:' + work.uploader },
+            }
+          : undefined,
         uploader: work.uploader,
         category: work.category,
+        community: work.category || undefined,
+        communitySearch: work.category ? { keyword: work.category } : undefined,
         cover: work.cover,
         coverAspect: work.coverAspect,
         pages: images.length || undefined,
         uploaded: work.uploaded,
+        publishedAt: work.publishedAt || undefined,
         likes: work.likes,
+        media: work.attachments,
+        stats: {
+          likes: work.likes || undefined,
+          comments: work.numComments,
+        },
         chapters,
         commentsAvailable: true,
       };

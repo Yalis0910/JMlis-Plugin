@@ -681,6 +681,62 @@ function validateFallbackHost(host, ctxLabel) {
   assertPublicHttpsUrl(`https://${h}/`, ctxLabel);
 }
 
+function validateRichFields(obj, label, manifest) {
+  if (obj.detailLayout !== undefined && obj.detailLayout !== null) {
+    const dl = String(obj.detailLayout).trim().toLowerCase();
+    if (!['standard', 'post', 'gallery'].includes(dl)) {
+      throw new Error(`[Schema] ${label}.detailLayout invalid "${obj.detailLayout}"`);
+    }
+  }
+  if (obj.author !== undefined && obj.author !== null) {
+    if (typeof obj.author !== 'object' || Array.isArray(obj.author)) {
+      throw new Error(`[Schema] ${label}.author must be an object`);
+    }
+    if (obj.author.avatar) {
+      const norm = normalizeImageUrl(obj.author.avatar, {
+        fallbackOrigin: manifest.homepage || '',
+        upgradeHttpToHttps: true,
+      });
+      if (norm) assertPublicHttpsUrl(norm, `${label}.author.avatar`);
+    }
+  }
+  if (obj.media !== undefined && obj.media !== null) {
+    if (!Array.isArray(obj.media)) {
+      throw new Error(`[Schema] ${label}.media must be an Array`);
+    }
+    for (let i = 0; i < obj.media.length; i++) {
+      const m = obj.media[i];
+      if (!m || typeof m !== 'object' || Array.isArray(m)) {
+        throw new Error(`[Schema] ${label}.media[${i}] must be an object`);
+      }
+      const mType = String(m.type || 'image').trim().toLowerCase();
+      if (mType !== 'image' && mType !== 'video') {
+        throw new Error(`[Schema] ${label}.media[${i}].type invalid "${m.type}"`);
+      }
+      if (m.url) {
+        const norm = normalizeImageUrl(m.url, {
+          fallbackOrigin: manifest.homepage || '',
+          upgradeHttpToHttps: true,
+        });
+        if (norm) assertPublicHttpsUrl(norm, `${label}.media[${i}].url`);
+      }
+      if (m.preview) {
+        const norm = normalizeImageUrl(m.preview, {
+          fallbackOrigin: manifest.homepage || '',
+          upgradeHttpToHttps: true,
+        });
+        if (norm) assertPublicHttpsUrl(norm, `${label}.media[${i}].preview`);
+      }
+      if (m.aspect !== undefined && m.aspect !== null) {
+        const asp = Number(m.aspect);
+        if (!Number.isFinite(asp) || asp <= 0.2 || asp >= 5.0) {
+          throw new Error(`[Schema] ${label}.media[${i}].aspect out of range (0.2, 5.0): ${m.aspect}`);
+        }
+      }
+    }
+  }
+}
+
 function validateWorkItem(item, label, manifest) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) {
     throw new Error(`[Schema] ${label}: item must be an object`);
@@ -703,6 +759,7 @@ function validateWorkItem(item, label, manifest) {
     });
     if (norm) assertPublicHttpsUrl(norm, `${label}.cover`);
   }
+  validateRichFields(item, label, manifest);
 }
 
 function validateWorkPage(page, label, manifest) {
@@ -734,6 +791,7 @@ function validateWorkDetail(detail, manifest) {
     });
     if (norm) assertPublicHttpsUrl(norm, 'detail.cover');
   }
+  validateRichFields(detail, 'detail', manifest);
   if (detail.chapters !== undefined && detail.chapters !== null) {
     if (!Array.isArray(detail.chapters)) {
       throw new Error('[Schema] detail.chapters must be an Array or null');

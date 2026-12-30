@@ -121,22 +121,32 @@
   function postItem(post) {
     if (!post || !post.id) throw Jmlis.error('PARSE', 'Danbooru 返回无效数据');
     const cover = danImage(post.preview_file_url || post.large_file_url || post.file_url);
+    const fullImg = danImage(post.large_file_url || post.file_url) || cover;
     if (!cover) throw Jmlis.error('PARSE', 'Danbooru 返回无效数据');
     const characters = String(post.tag_string_character || '').split(/\s+/).filter(Boolean);
     const copyright = String(post.tag_string_copyright || '').split(/\s+/).filter(Boolean);
     const title = characters.concat(copyright).map((name) => name.replace(/_/g, ' ')).join('、') || ('Danbooru ' + post.id);
+    const rawAspect = post.image_width && post.image_height ? Number(post.image_width) / Number(post.image_height) : null;
+    const clampedAspect = rawAspect && Number.isFinite(rawAspect) && rawAspect > 0.2 && rawAspect < 5.0 ? rawAspect : null;
+    const artists = String(post.tag_string_artist || '').split(/\s+/).filter(Boolean);
+    const favCount = Number(post.fav_count) || 0;
     return {
       id: idOf(post.id),
       title,
       cover,
       url: DAN_API + '/posts/' + post.id,
       subtitle: 'rating:' + post.rating,
-      likes: Number(post.fav_count) || 0,
+      detailLayout: 'gallery',
+      likes: favCount,
+      stats: { likes: favCount > 0 ? favCount : undefined },
       contentRating: ratingOf(post.rating),
       coverRating: ratingOf(post.rating),
-      coverAspect: post.image_width && post.image_height ? Number(post.image_width) / Number(post.image_height) : null,
-      authors: String(post.tag_string_artist || '').split(/\s+/).filter(Boolean),
+      coverAspect: clampedAspect,
+      authors: artists,
+      author: artists.length ? { name: artists[0].replace(/_/g, ' '), search: { keyword: artists[0] } } : undefined,
       uploaded: post.created_at || '',
+      publishedAt: post.created_at || undefined,
+      media: [{ type: 'image', url: fullImg, preview: cover, aspect: clampedAspect || undefined }],
       tags: tagsFrom(post),
       pages: 1,
     };
@@ -156,7 +166,7 @@
     apiVersion: 1,
     key: 'danbooru',
     name: 'Danbooru',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'illustration',
@@ -179,10 +189,14 @@
     linkPatterns: ['danbooru\\.donmai\\.us/posts/(\\d+)'],
     idPattern: '^(\\d{1,12})$',
     defaultFeed: 'popular',
+    layout: 'masonry',
+    pagination: 'infinite',
+    detailLayout: 'gallery',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'popular', label: '热门', options: [ratingOption, sortOption] },
-      { key: 'latest', label: '最新', options: [ratingOption, { ...sortOption, default: 'date' }] },
-      { key: 'category', label: '分类', options: [ratingOption, { ...sortOption, default: 'date' }] },
+      { key: 'popular', label: '热门', layout: 'masonry', pagination: 'infinite', options: [ratingOption, sortOption] },
+      { key: 'latest', label: '最新', layout: 'masonry', pagination: 'infinite', options: [ratingOption, { ...sortOption, default: 'date' }] },
+      { key: 'category', label: '分类', layout: 'masonry', pagination: 'infinite', options: [ratingOption, { ...sortOption, default: 'date' }] },
     ],
     searchHint: '支持原站标签及 rating:g/s/q/e；匿名搜索最多两个普通标签，标签内空格请用下划线',
     searchFilters: [ratingOption, sortOption],

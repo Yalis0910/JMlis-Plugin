@@ -363,14 +363,42 @@
     if (!hasVideo && imgCount === 0) return null;
 
     const coteries = Array.isArray(item.coteries) ? item.coteries : [];
-    const cat = Jmlis.utils.collapseWhitespace((coteries[0] && coteries[0].name) || '') || '动态';
+    const firstCoterie = coteries[0] && typeof coteries[0] === 'object' ? coteries[0] : null;
+    const cat = Jmlis.utils.collapseWhitespace((firstCoterie && firstCoterie.name) || '') || '动态';
+    const coterieId = String((firstCoterie && firstCoterie.id) || '').trim();
     const title = dynamicTitleOf(item, did, cat);
+    const contentText = Jmlis.utils.collapseWhitespace(item.contentText || item.content || '') || title;
     const views = Number(item.lookedNum);
+    const likesNum = Number(item.fakeLikes);
+    const commentsNum = Number(item.commentNum);
     const uploaded = formatDate(item.createdAt) || undefined;
+    const publishedAt = String(item.createdAt || '') || uploaded || '';
+    const nick = Jmlis.utils.collapseWhitespace(item.nickName || '');
+    const uid = String(item.userId || '').trim();
+    const avatar = buildImagePair({
+      domain: item.domain || domain,
+      path: item.logo,
+      authImageCdn: item.authImageCdn || authImageCdn,
+      authPath: item.authLogo,
+    }).primary;
+    const author = nick
+      ? {
+          name: nick,
+          avatar: avatar || undefined,
+          search: /^\d{1,12}$/.test(uid) ? { keyword: '', filters: { userId: uid } } : undefined,
+        }
+      : undefined;
+    const communitySearch = coterieId ? { keyword: '', filters: { coterie: coterieId } } : undefined;
+    const stats = {
+      views: views > 0 ? Math.floor(views) : undefined,
+      likes: likesNum > 0 ? Math.floor(likesNum) : undefined,
+      comments: commentsNum > 0 ? Math.floor(commentsNum) : undefined,
+    };
 
+    const media = [];
     if (hasVideo) {
       const v = item.video;
-      const cover = buildImagePair({
+      const vCover = buildImagePair({
         domain: item.domain || domain,
         path: v.coverImg,
         authImageCdn: v.authImageCdn || item.authImageCdn || authImageCdn,
@@ -378,41 +406,78 @@
       }).primary;
       const w = Number(v.width) || 0;
       const h = Number(v.height) || 0;
-      const coverAspect = w > 0 && h > 0
+      const vAspect = w > 0 && h > 0
         ? Math.max(0.6, Math.min(2.2, Number((w / h).toFixed(2))))
         : 1.77;
+      media.push({
+        type: 'video',
+        preview: vCover || undefined,
+        aspect: vAspect,
+        duration: formatDuration(v.playTime) || undefined,
+        chapterId: `post:${did}`,
+      });
+    }
+    for (let i = 0; i < Math.min(imgCount, 9); i++) {
+      const u = buildImagePair({
+        domain: item.domain || domain,
+        path: imgs[i],
+        authImageCdn: item.authImageCdn || authImageCdn,
+        authPath: authImgs[i],
+      }).primary;
+      if (u) media.push({ type: 'image', url: u, preview: u });
+    }
+
+    if (hasVideo) {
+      const v = item.video;
+      const cover = (media[0] && media[0].preview) || '';
+      const coverAspect = (media[0] && media[0].aspect) || 1.77;
       return {
         id: `post:${did}`,
         mediaType: 'video',
+        detailLayout: 'post',
         title,
+        content: contentText,
         cover,
         coverAspect,
         duration: formatDuration(v.playTime) || undefined,
+        authors: nick ? [nick] : [],
+        author,
         category: cat,
+        community: cat,
+        communitySearch,
         language: 'zh',
         badge: '视频动态',
         views: views > 0 ? Math.floor(views) : undefined,
+        likes: likesNum > 0 ? String(Math.floor(likesNum)) : undefined,
         uploaded,
+        publishedAt: publishedAt || undefined,
+        media,
+        stats,
       };
     }
 
-    const cover = buildImagePair({
-      domain: item.domain || domain,
-      path: imgs[0],
-      authImageCdn: item.authImageCdn || authImageCdn,
-      authPath: authImgs[0],
-    }).primary;
+    const cover = (media[0] && media[0].url) || '';
     return {
       id: `post:${did}`,
       mediaType: 'comic',
+      detailLayout: 'post',
       title,
+      content: contentText,
       cover,
       pages: imgCount,
+      authors: nick ? [nick] : [],
+      author,
       category: cat,
+      community: cat,
+      communitySearch,
       language: 'zh',
       badge: `${imgCount}P`,
       views: views > 0 ? Math.floor(views) : undefined,
+      likes: likesNum > 0 ? String(Math.floor(likesNum)) : undefined,
       uploaded,
+      publishedAt: publishedAt || undefined,
+      media,
+      stats,
     };
   }
 
@@ -694,7 +759,7 @@
     apiVersion: 1,
     key: 'acfan',
     name: 'ACFAN',
-    version: '1.2.0',
+    version: '1.3.0',
     minAppVersion: '3.1.1',
     type: 'mixed',
     mediaTypes: ['comic', 'video'],
@@ -757,7 +822,9 @@
       {
         key: 'community',
         label: '动态',
-        layout: 'grid',
+        layout: 'timeline',
+        pagination: 'infinite',
+        detailLayout: 'post',
         options: [
           { key: 'tab', label: '分类', default: '2', options: COMMUNITY_TAB_OPTIONS },
           { key: 'coterie', label: '话题', default: '', dynamic: true, options: COMMUNITY_COTERIE_OPTIONS },
@@ -1130,9 +1197,33 @@
         }
 
         const hasVideo = Boolean(post.video && post.video.videoUrl);
+        const postCoteries = Array.isArray(post.coteries) ? post.coteries : [];
+        const postCoterieId = String((postCoteries[0] && postCoteries[0].id) || '').trim();
+        const postCommunitySearch = postCoterieId
+          ? { keyword: '', filters: { coterie: postCoterieId } }
+          : undefined;
+        const postAvatar = buildImagePair({
+          domain,
+          path: post.logo,
+          authImageCdn: authCdn,
+          authPath: post.authLogo,
+          fallbackDomain,
+        }).primary;
+        const postAuthor = authors.length
+          ? {
+              name: authors[0],
+              avatar: postAvatar || undefined,
+              search: authorSearch || undefined,
+            }
+          : undefined;
+        const postPublishedAt = String(post.createdAt || '') || uploaded || undefined;
+        const postImgs = Array.isArray(post.dynamicImg) ? post.dynamicImg : [];
+        const postAuthImgs = Array.isArray(post.authDynamicImg) ? post.authDynamicImg : [];
+        const postImgCount = Math.max(postImgs.length, postAuthImgs.length);
+        const postMedia = [];
         if (hasVideo) {
           const v = post.video;
-          const cover = buildImagePair({
+          const vCover = buildImagePair({
             domain,
             path: v.coverImg,
             authImageCdn: v.authImageCdn || authCdn,
@@ -1141,27 +1232,57 @@
           }).primary;
           const w = Number(v.width) || 0;
           const h = Number(v.height) || 0;
-          const coverAspect = w > 0 && h > 0
+          const vAspect = w > 0 && h > 0
             ? Math.max(0.6, Math.min(2.2, Number((w / h).toFixed(2))))
             : 1.77;
+          postMedia.push({
+            type: 'video',
+            preview: vCover || undefined,
+            aspect: vAspect,
+            duration: formatDuration(v.playTime) || undefined,
+            chapterId: parsed.workId,
+          });
+        }
+        for (let i = 0; i < postImgCount; i++) {
+          const imgUrl = buildImagePair({
+            domain,
+            path: postImgs[i],
+            authImageCdn: authCdn,
+            authPath: postAuthImgs[i],
+            fallbackDomain,
+          }).primary;
+          if (imgUrl) postMedia.push({ type: 'image', url: imgUrl, preview: imgUrl });
+        }
+
+        if (hasVideo) {
+          const v = post.video;
+          const cover = (postMedia[0] && postMedia[0].preview) || '';
+          const coverAspect = (postMedia[0] && postMedia[0].aspect) || 1.77;
           return {
             id: parsed.workId,
             mediaType: 'video',
             mediaKind: 'video',
+            detailLayout: 'post',
             title,
+            content: description,
             cover,
             coverAspect,
             duration: formatDuration(v.playTime) || undefined,
             url: `${WEB_BASE}/community/${parsed.id}`,
             authors,
+            author: postAuthor,
             authorSearch,
             uploader,
             category,
+            community: category,
+            communitySearch: postCommunitySearch,
             language: 'zh',
             description,
             views: views > 0 ? Math.floor(views) : undefined,
             likes,
             uploaded,
+            publishedAt: postPublishedAt,
+            media: postMedia,
             chapters: null,
             singleChapterId: parsed.workId,
             tags: tagGroups,
@@ -1169,35 +1290,33 @@
           };
         }
 
-        const imgs = Array.isArray(post.dynamicImg) ? post.dynamicImg : [];
-        const authImgs = Array.isArray(post.authDynamicImg) ? post.authDynamicImg : [];
-        const imgCount = Math.max(imgs.length, authImgs.length);
-        if (imgCount === 0) {
+        if (postImgCount === 0) {
           throw Jmlis.error('UNSUPPORTED', '该纯文字动态不包含图片或视频');
         }
-        const cover = buildImagePair({
-          domain,
-          path: imgs[0],
-          authImageCdn: authCdn,
-          authPath: authImgs[0],
-          fallbackDomain,
-        }).primary;
+        const cover = (postMedia[0] && postMedia[0].url) || '';
         return {
           id: parsed.workId,
           mediaType: 'comic',
+          detailLayout: 'post',
           title,
+          content: description,
           cover,
           url: `${WEB_BASE}/community/${parsed.id}`,
           authors,
+          author: postAuthor,
           authorSearch,
           uploader,
           category,
+          community: category,
+          communitySearch: postCommunitySearch,
           language: 'zh',
           description,
-          pages: imgCount,
+          pages: postImgCount,
           views: views > 0 ? Math.floor(views) : undefined,
           likes,
           uploaded,
+          publishedAt: postPublishedAt,
+          media: postMedia,
           chapters: null,
           singleChapterId: parsed.workId,
           tags: tagGroups,

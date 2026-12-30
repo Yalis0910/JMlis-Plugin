@@ -48,6 +48,9 @@ const VALID_CATEGORIES = new Set([
   'shortvideo', 'aiDrama', 'recording', 'live', 'asmr', 'feed', 'other',
 ]);
 const VALID_NETWORK_MODES = new Set(['native', 'auto', 'browser']);
+const VALID_LAYOUTS = new Set(['grid', 'list', 'timeline', 'shortVideo', 'masonry']);
+const VALID_PAGINATIONS = new Set(['paged', 'infinite']);
+const VALID_DETAIL_LAYOUTS = new Set(['standard', 'post', 'gallery']);
 const VALID_SETTING_TYPES = new Set(['select', 'switch', 'text']);
 const RESERVED_KEYS = new Set([
   'jm', 'local', 'system', 'builtin', 'default',
@@ -197,6 +200,29 @@ function validateManifest(manifest, label, expectedKey, errors, warnings) {
     const nm = String(manifest.network.mode).trim().toLowerCase();
     if (!VALID_NETWORK_MODES.has(nm)) {
       errors.push(`[${label}] invalid network.mode "${manifest.network.mode}" (allowed: native, auto, browser)`);
+    }
+  }
+  if (manifest.layout !== undefined && manifest.layout !== null && !VALID_LAYOUTS.has(manifest.layout)) {
+    errors.push(`[${label}] invalid layout "${manifest.layout}" (allowed: ${[...VALID_LAYOUTS].join(', ')})`);
+  }
+  if (manifest.pagination !== undefined && manifest.pagination !== null && !VALID_PAGINATIONS.has(manifest.pagination)) {
+    errors.push(`[${label}] invalid pagination "${manifest.pagination}" (allowed: paged, infinite)`);
+  }
+  if (manifest.detailLayout !== undefined && manifest.detailLayout !== null && !VALID_DETAIL_LAYOUTS.has(manifest.detailLayout)) {
+    errors.push(`[${label}] invalid detailLayout "${manifest.detailLayout}" (allowed: standard, post, gallery)`);
+  }
+  if (Array.isArray(manifest.feeds)) {
+    for (const feed of manifest.feeds) {
+      if (!feed || typeof feed !== 'object') continue;
+      if (feed.layout !== undefined && feed.layout !== null && !VALID_LAYOUTS.has(feed.layout)) {
+        errors.push(`[${label}] feeds[${feed.key}].layout "${feed.layout}" is invalid`);
+      }
+      if (feed.pagination !== undefined && feed.pagination !== null && !VALID_PAGINATIONS.has(feed.pagination)) {
+        errors.push(`[${label}] feeds[${feed.key}].pagination "${feed.pagination}" is invalid`);
+      }
+      if (feed.detailLayout !== undefined && feed.detailLayout !== null && !VALID_DETAIL_LAYOUTS.has(feed.detailLayout)) {
+        errors.push(`[${label}] feeds[${feed.key}].detailLayout "${feed.detailLayout}" is invalid`);
+      }
     }
   }
   if (manifest.account) {

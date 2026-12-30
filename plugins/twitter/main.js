@@ -493,17 +493,33 @@
       ? t.legacy.extended_entities.media
       : [];
     const media = [];
+    let videoCounter = 0;
     for (const m of attachments) {
       if (!m) continue;
+      const origW = Number(m.original_info && m.original_info.width);
+      const origH = Number(m.original_info && m.original_info.height);
+      const photoAspect = Number.isFinite(origW) && origW > 0 && Number.isFinite(origH) && origH > 0
+        ? Math.max(0.25, Math.min(4.0, origW / origH))
+        : undefined;
       if (m.type === 'photo' && m.media_url_https) {
         media.push({
           id: String(m.id_str || m.id || m.media_key || media.length),
           type: 'image',
           url: m.media_url_https,
           preview: m.media_url_https,
+          aspect: photoAspect,
         });
         continue;
       }
+      const ar = m.video_info && Array.isArray(m.video_info.aspect_ratio) ? m.video_info.aspect_ratio : null;
+      const videoAspect = (ar && ar.length >= 2 && Number(ar[0]) > 0 && Number(ar[1]) > 0)
+        ? Math.max(0.25, Math.min(4.0, Number(ar[0]) / Number(ar[1])))
+        : (photoAspect || (16 / 9));
+      const durMs = Number(m.video_info && m.video_info.duration_millis);
+      const durSec = Number.isFinite(durMs) && durMs > 0 ? Math.round(durMs / 1000) : 0;
+      const durLabel = durSec > 0
+        ? `${Math.floor(durSec / 60)}:${String(durSec % 60).padStart(2, '0')}`
+        : undefined;
       const variants = (m.video_info && Array.isArray(m.video_info.variants))
         ? m.video_info.variants
         : [];
@@ -517,6 +533,9 @@
           url: mp4s[0].url,
           format: 'mp4',
           preview: m.media_url_https || '',
+          aspect: videoAspect,
+          duration: durLabel,
+          chapterId: 'v:' + (videoCounter++),
           variants: mp4s.map((v) => ({
             url: v.url,
             format: 'mp4',
@@ -534,6 +553,9 @@
           url: hls.url,
           format: 'hls',
           preview: m.media_url_https || '',
+          aspect: videoAspect,
+          duration: durLabel,
+          chapterId: 'v:' + (videoCounter++),
         });
       }
     }
@@ -543,6 +565,11 @@
     const name = (author && author.core && author.core.name)
       || (author && author.legacy && author.legacy.name)
       || '';
+    const avatar = safeHttpUrl(
+      (author && author.avatar && author.avatar.image_url)
+      || (author && author.legacy && author.legacy.profile_image_url_https)
+      || ''
+    );
     const note = t.note_tweet && t.note_tweet.note_tweet_results && t.note_tweet.note_tweet_results.result;
     const hashtags = (note && note.entity_set && note.entity_set.hashtags)
       || (t.legacy.entities && t.legacy.entities.hashtags);
@@ -558,10 +585,18 @@
     const likes = Number.isSafeInteger(t.legacy.favorite_count) && t.legacy.favorite_count >= 0
       ? String(t.legacy.favorite_count)
       : '';
+    const replyCount = Number.isSafeInteger(t.legacy.reply_count) && t.legacy.reply_count >= 0
+      ? t.legacy.reply_count
+      : undefined;
+    const retweetCount = Number.isSafeInteger(t.legacy.retweet_count) && t.legacy.retweet_count >= 0
+      ? t.legacy.retweet_count
+      : undefined;
+    const viewsCount = Number(t.views && t.views.count);
     return {
       rawId: String(t.rest_id),
       title: name || (handle ? '@' + handle : String(t.rest_id)),
       uploader: handle,
+      avatar,
       authors: handle ? [handle] : [],
       tags,
       text,
@@ -569,6 +604,11 @@
       url: HOME + '/i/status/' + t.rest_id,
       media,
       likes,
+      replyCount,
+      retweetCount,
+      views: Number.isFinite(viewsCount) && viewsCount > 0 ? Math.floor(viewsCount) : undefined,
+      liked: typeof t.legacy.favorited === 'boolean' ? t.legacy.favorited : undefined,
+      bookmarked: typeof t.legacy.bookmarked === 'boolean' ? t.legacy.bookmarked : undefined,
     };
   }
 
@@ -621,23 +661,56 @@
     return api(ctx, 'HomeTimeline', vars);
   }
 
+  function toAttachmentList(list) {
+    return (Array.isArray(list) ? list : []).map((m) => ({
+      type: m.type === 'video' ? 'video' : 'image',
+      url: m.type === 'image' ? m.url : undefined,
+      preview: m.preview || (m.type === 'image' ? m.url : undefined),
+      aspect: m.aspect,
+      duration: m.duration,
+      chapterId: m.chapterId,
+    }));
+  }
+
   function toWorkItem(post, filteredMedia) {
     const list = filteredMedia || post.media;
     const first = list[0];
     const mediaType = first && first.type === 'video' ? 'video' : 'comic';
     const id = mediaType + ':' + post.rawId;
     const images = post.media.filter((m) => m.type === 'image');
+    const handle = post.uploader ? '@' + post.uploader : '';
     return {
       id,
       mediaType,
+      detailLayout: 'post',
       title: post.title,
       subtitle: post.text,
+      content: post.text,
       authors: post.authors,
+      author: {
+        name: post.title,
+        handle: handle || undefined,
+        avatar: post.avatar || undefined,
+        search: handle ? { keyword: handle } : undefined,
+      },
       cover: (first && first.preview) || '',
-      coverAspect: mediaType === 'video' ? 16 / 9 : 1,
+      coverAspect: (first && first.aspect) || (mediaType === 'video' ? 16 / 9 : 1),
+      duration: (first && first.duration) || undefined,
       pages: images.length || undefined,
       uploaded: post.date ? post.date.slice(0, 10) : '',
+      publishedAt: post.date || undefined,
+      views: post.views,
       likes: post.likes || undefined,
+      tags: post.tags,
+      media: toAttachmentList(list),
+      stats: {
+        views: post.views,
+        likes: post.likes || undefined,
+        comments: post.replyCount,
+        reposts: post.retweetCount,
+      },
+      isLiked: post.liked,
+      isFavorited: post.bookmarked,
     };
   }
 
@@ -864,7 +937,7 @@
     apiVersion: 1,
     key: 'twitter',
     name: '推特（X）',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.1.1',
     type: 'mixed',
     mediaTypes: ['comic', 'video'],
@@ -907,15 +980,19 @@
       ],
     },
     defaultFeed: 'recommend',
+    layout: 'timeline',
+    pagination: 'infinite',
+    detailLayout: 'post',
     feeds: [
       {
         key: 'recommend',
         label: '推荐',
-        layout: 'grid',
+        layout: 'timeline',
+        pagination: 'infinite',
         options: [MEDIA_FILTER],
       },
-      { key: 'photos', label: '图集', mediaType: 'comic', layout: 'grid' },
-      { key: 'videos', label: '视频集', mediaType: 'video', layout: 'grid' },
+      { key: 'photos', label: '图集', mediaType: 'comic', layout: 'masonry', pagination: 'infinite' },
+      { key: 'videos', label: '视频集', mediaType: 'video', layout: 'shortVideo', pagination: 'infinite' },
     ],
     searchHint: '登录后搜索帖子、用户或话题（未登录可搜 @用户名 查看公开媒体）',
     searchFilters: [
@@ -1014,23 +1091,43 @@
       const bookmarked = typeof (raw.legacy && raw.legacy.bookmarked) === 'boolean'
         ? raw.legacy.bookmarked
         : undefined;
+      const handle = post.uploader ? '@' + post.uploader : '';
       return {
         id: mediaType + ':' + post.rawId,
         mediaType,
+        detailLayout: 'post',
         title: post.title,
         subtitle: post.text,
+        content: post.text,
         description: post.text,
         authors: post.authors,
+        author: {
+          name: post.title,
+          handle: handle || undefined,
+          avatar: post.avatar || undefined,
+          search: handle ? { keyword: handle } : undefined,
+        },
         uploader: post.uploader,
+        url: post.url,
         cover: (first && first.preview) || '',
-        coverAspect: mediaType === 'video' ? 16 / 9 : 1,
+        coverAspect: (first && first.aspect) || (mediaType === 'video' ? 16 / 9 : 1),
         pages: images.length || undefined,
         uploaded: post.date ? post.date.slice(0, 10) : '',
+        publishedAt: post.date || undefined,
+        views: post.views,
         likes: post.likes || undefined,
+        media: toAttachmentList(post.media),
+        stats: {
+          views: post.views,
+          likes: post.likes || undefined,
+          comments: post.replyCount,
+          reposts: post.retweetCount,
+        },
         tags: post.tags.length
           ? [{ namespace: 'tag', label: '标签', tags: post.tags.map((name) => ({ name, keyword: '#' + name })) }]
           : [],
         chapters,
+        isLiked: post.liked,
         isFavorited: bookmarked,
         commentsAvailable: true,
       };

@@ -115,6 +115,9 @@
     const h = Number(g.height);
     const aspect = (Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0) ? (w / h) : 1;
     const durationNum = Number(g.duration);
+    const userName = String(g.userName || '').trim();
+    const likesNum = Number(g.likes);
+    const viewsNum = Number(g.views);
     const item = {
       id,
       title,
@@ -122,9 +125,22 @@
       coverAspect: aspect,
       url: `${BASE}/watch/${id}`,
       mediaKind: 'video',
+      mediaType: 'video',
     };
+    if (userName) {
+      item.authors = [userName];
+      item.author = { name: userName, search: { keyword: userName } };
+    }
     if (Number.isFinite(durationNum) && durationNum > 0) {
       item.duration = String(Math.round(durationNum));
+    }
+    if (Number.isFinite(likesNum) && likesNum > 0) item.likes = String(Math.round(likesNum));
+    if (Number.isFinite(viewsNum) && viewsNum > 0) item.views = Math.round(viewsNum);
+    if (item.likes || item.views) {
+      item.stats = {
+        likes: item.likes,
+        views: item.views,
+      };
     }
     return item;
   }
@@ -160,7 +176,7 @@
     apiVersion: 1,
     key: 'redgifs',
     name: 'RedGifs',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'shortvideo',
@@ -173,10 +189,15 @@
     media: { mode: 'native', scope: 'session', origin: BASE },
     idPattern: '^[A-Za-z0-9]{4,64}$',
     defaultFeed: 'trending',
+    layout: 'shortVideo',
+    pagination: 'infinite',
+    browseLayout: 'grid',
     feeds: [
       {
         key: 'trending',
         label: '热门',
+        layout: 'shortVideo',
+        pagination: 'infinite',
         options: [
           {
             key: 'sort',
@@ -189,6 +210,8 @@
       {
         key: 'categories',
         label: '标签',
+        layout: 'shortVideo',
+        pagination: 'infinite',
         options: [
           {
             key: 'tagGroup',

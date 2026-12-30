@@ -49,10 +49,13 @@ plugins/
 | `account` | 否 | Cookie 登录：`{ type: 'cookies', loginUrl?, cookieUrl?, requiredCookies? }`；账号密码登录：`{ type: 'password', fields?: string[] }`。**注意**：客户端密码登录 UI 目前固定渲染用户名/密码两个输入框，并固定调用 `login({ username, password })`（忽略自定义 `fields` 对象数组） |
 | `settings` | 否 | 插件设置项数组，支持 `type: 'select' \| 'switch' \| 'text'` |
 | `defaultFeed` | 否 | 默认展示的 feed key |
-| `feeds` | 否 | 列表入口定义 `[{ key, label, mediaType?, layout?, options? }]`（`options` 支持 `dynamic: true` 与 `dependsOn: ['parentKey']`，**不支持 `type: 'text'`**） |
+| `feeds` | 否 | 列表入口定义 `[{ key, label, mediaType?, layout?, pagination?, detailLayout?, options? }]`（`layout` 支持 `'grid' \| 'list' \| 'timeline' \| 'shortVideo' \| 'masonry'`；`options` 支持 `dynamic: true` 与 `dependsOn: ['parentKey']`，**不支持 `type: 'text'`**） |
 | `searchHint` | 否 | 搜索框提示语 |
 | `searchFilters` | 否 | 搜索筛选项定义（同样仅支持离散 `options[]`、`dynamic: true` 与 `dependsOn: ['parentKey']`；**不支持 `type: 'text'` 或滑块输入**） |
-| `browseLayout` | 否 | `'grid'` 或 `'list'` |
+| `layout` | 否 | 新版语义初始默认布局（`'grid' \| 'list' \| 'timeline' \| 'shortVideo' \| 'masonry'`，用户在客户端内仍可自由切换；建议同时保留 `browseLayout: 'grid' \| 'list'` 以兼容旧版客户端） |
+| `pagination` | 否 | 分页模式（`'paged' \| 'infinite'`，缺省按 `layout` 自动推导：`grid`/`list` 默认 `paged`，`timeline`/`shortVideo`/`masonry` 默认 `infinite`） |
+| `detailLayout` | 否 | 详情页模板（`'standard' \| 'post' \| 'gallery'`，缺省按 `layout` 推导；也可在单条 `WorkItem`/`WorkDetail` 上覆写以支持混排搜索精准路由） |
+| `browseLayout` | 否 | 旧版客户端兼容回退布局（`'grid'` 或 `'list'`） |
 | `linkPatterns` | 否 | 链接直达正则数组 |
 | `idPattern` | 否 | ID 直达正则 |
 
@@ -116,9 +119,10 @@ plugins/
   5. `description` 含换行或长度 ≥ 140 字符时自动渲染为可复制多段正文卡片（超 600 字符可展开/收起）。
 
 ### 可选扩展数据字段
-- **列表卡片 `WorkItem`**：`coverAspect`（>1.15 自动横版布局）、`duration`、`views`、`likes`、`uploaded`、`subtitle`、`badge`、`tags`
-- **详情页 `WorkDetail`**：`subtitle`、`coverAspect`、`uploader`、`category`、`views`、`uploaded`、`likes`、`authorSearch`（`{ keyword, filters? }`）、`seriesTitle`、`series`、`related`（为空时自动调用 `related()`）、`tags`（兼容分组 `[{ namespace, label, tags }]`、扁平 `[{ name, keyword }]` 与纯字符串数组，可携带 `filters` 且允许 `keyword: ''`）、`isFavorited`、`favoriteFolderId`、`isSubscribed`
-- **评论 `comments(workId, { page, parentId? })`**：`{ items, page?, hasNext }`；支持 `author: { name, avatar? }`、`body`、`date`、`likes`、`replyCount`、`repliesAvailable`、`replies`
+- **列表卡片 `WorkItem`**：`coverAspect`（>1.15 自动横版布局）、`duration`、`views`、`likes`、`uploaded`、`subtitle`、`badge`、`tags`、`detailLayout`（Item 级详情模板覆写）、`author`（`{ name, handle?, avatar?, search? }`）、`content`（信息流正文）、`publishedAt`、`community`、`communitySearch`（点击圈子胶囊跳转筛选）、`media`（`[{ type: 'image' \| 'video', url?, preview?, aspect?, duration?, chapterId?, blurred? }]` 内联多图/视频混排附件）、`stats`（`{ views?, likes?, comments?, reposts?, bookmarks? }`）、`isLiked`、`isFavorited`、`topComment`（可选神评外露）、`locked`
+- **详情页 `WorkDetail`**：支持上述全部富字段，另含 `subtitle`、`coverAspect`、`uploader`、`category`、`views`、`uploaded`、`likes`、`authorSearch`（`{ keyword, filters? }`）、`seriesTitle`、`series`、`related`（为空时自动调用 `related()`）、`tags`（兼容分组 `[{ namespace, label, tags }]`、扁平 `[{ name, keyword }]` 与纯字符串数组，可携带 `filters` 且允许 `keyword: ''`）、`isLiked`、`isFavorited`、`favoriteFolderId`、`isSubscribed`
+- **评论 `comments(workId, { page, cursor?, parentId? })`**：`{ items, page?, cursor?, total?, hasNext }`；支持 `author: { name, avatar? }`、`body`、`date`、`likes`、`replyCount`、`repliesAvailable`、`replies`
+- **互动 `interaction(workId, { type, value, folder? })`**：支持 `'like' | 'favorite' | 'subscribe'`，返回 `{ ok?, liked?, favorited?, subscribed?, message? }`
 - **搜索联想 `searchSuggestions(keyword)`**：`string[]` 或 `[{ text / keyword / name / label }]`（最多展示 12 项）
 - **独立推荐 `related(workId, { page, cursor? })`**：返回 `WorkPage`
 

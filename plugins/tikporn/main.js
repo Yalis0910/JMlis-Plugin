@@ -64,6 +64,12 @@
     const cover = coverUrl ? coverUrl.href : '';
     const likesRaw = Number(v.likes !== undefined && v.likes !== null ? v.likes : v.like_count);
     const viewsRaw = Number(v.views !== undefined && v.views !== null ? v.views : v.view_count);
+    const authorName = Jmlis.utils.collapseWhitespace(
+      (v.author && (v.author.name || v.author.username)) ||
+      (v.channel && v.channel.name) ||
+      v.username ||
+      ''
+    );
     const item = {
       id,
       title,
@@ -71,10 +77,21 @@
       coverAspect: 9 / 16,
       url: `${BASE}/video/${id}`,
       mediaKind: 'video',
+      mediaType: 'video',
     };
+    if (authorName) {
+      item.authors = [authorName];
+      item.author = { name: authorName };
+    }
     if (v.duration) item.duration = String(v.duration);
     if (Number.isFinite(likesRaw) && likesRaw > 0) item.likes = Math.round(likesRaw);
     if (Number.isFinite(viewsRaw) && viewsRaw > 0) item.views = Math.round(viewsRaw);
+    if (item.likes || item.views) {
+      item.stats = {
+        likes: item.likes,
+        views: item.views,
+      };
+    }
     return item;
   }
 
@@ -180,7 +197,7 @@
     apiVersion: 1,
     key: 'tikporn',
     name: 'Tik.porn',
-    version: '1.0.1',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'shortvideo',
@@ -195,7 +212,10 @@
     idPattern: '^[1-9]\\d{0,11}$',
     linkPatterns: ['tik\\.porn/video/([1-9]\\d{0,11})(?:[/?#]|$)'],
     defaultFeed: 'recommend',
-    feeds: [{ key: 'recommend', label: '推荐' }],
+    layout: 'shortVideo',
+    pagination: 'infinite',
+    browseLayout: 'grid',
+    feeds: [{ key: 'recommend', label: '推荐', layout: 'shortVideo', pagination: 'infinite' }],
     searchHint: '搜索作品名或标签',
 
     async feed(key, req = {}) {

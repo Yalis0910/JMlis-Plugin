@@ -172,21 +172,42 @@
   function toItem(work, ranking) {
     const isRanking = Boolean(ranking);
     const author = String(work.userName || work.user_name || '');
+    const avatarRaw = work.profileImageUrl || work.profile_img || '';
+    let avatar = '';
+    if (avatarRaw) {
+      try { avatar = imageUrl(avatarRaw); } catch (_) {}
+    }
+    const rawW = Number(work.width);
+    const rawH = Number(work.height);
+    const aspect = (rawW > 0 && rawH > 0)
+      ? Math.max(0.25, Math.min(4.0, rawW / rawH))
+      : (!isRanking ? 1 : null);
+    const cover = imageUrl(work.url);
     const item = {
       id: idValue(work.id || work.illust_id),
       title: String(work.title || ''),
       subtitle: author,
-      cover: imageUrl(work.url),
+      cover,
       authors: author ? [author] : [],
-      coverAspect: !isRanking
-        ? 1
-        : (Number(work.width) && Number(work.height) ? Number(work.width) / Number(work.height) : null),
+      author: author
+        ? {
+            name: author,
+            avatar: avatar || undefined,
+            search: { keyword: author },
+          }
+        : undefined,
+      coverAspect: aspect,
+      detailLayout: 'gallery',
+      media: [{ type: 'image', url: cover, preview: cover, aspect: aspect || undefined }],
       pages: Number(work.pageCount || work.illust_page_count) || 0,
       category: workType(work) === 1 ? '漫画' : '插画',
       badge: ratingBadge(work),
       tags: Array.isArray(work.tags) ? work.tags.map(String) : [],
     };
-    if (isRanking) item.views = Number(work.view_count) || 0;
+    if (isRanking) {
+      item.views = Number(work.view_count) || 0;
+      item.stats = { views: item.views || undefined };
+    }
     return item;
   }
 
@@ -194,7 +215,7 @@
     apiVersion: 1,
     key: 'pixiv',
     name: 'Pixiv',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'other',
@@ -245,11 +266,17 @@
     },
 
     defaultFeed: 'recommended',
+    layout: 'masonry',
+    pagination: 'infinite',
+    detailLayout: 'gallery',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'recommended', label: '推荐', options: [contentOption, ratingOption] },
+      { key: 'recommended', label: '推荐', layout: 'masonry', pagination: 'infinite', options: [contentOption, ratingOption] },
       {
         key: 'ranking',
         label: '排行榜',
+        layout: 'masonry',
+        pagination: 'infinite',
         options: [
           contentOption,
           ratingOption,

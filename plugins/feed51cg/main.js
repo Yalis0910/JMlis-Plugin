@@ -346,13 +346,24 @@
       if (!title) continue;
       seen.add(id);
       const dateEl = card.selectFirst('[itemprop="datePublished"]');
+      const publishedAt = dateEl ? String(dateEl.attr('content') || '') : '';
+      const cover = coverOfCard(card, base);
+      const coverImgs = coverImagesOfCard(card, base);
+      const media = (coverImgs.length ? coverImgs : (cover ? [cover] : [])).map((u) => ({
+        type: 'image',
+        url: u,
+        preview: u,
+      }));
       items.push({
         id,
         title,
-        cover: coverOfCard(card, base),
-        coverImages: coverImagesOfCard(card, base),
+        cover,
+        coverImages: coverImgs,
         mediaType: 'comic',
-        uploaded: dateEl ? String(dateEl.attr('content') || '') : '',
+        detailLayout: 'post',
+        uploaded: publishedAt,
+        publishedAt: publishedAt || undefined,
+        media,
       });
     }
     if (items.length === 0 && !doc.selectFirst('#archive, .page-nav')) {
@@ -414,7 +425,7 @@
     apiVersion: 1,
     key: SITE.key,
     name: SITE.name,
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.1.1',
     type: 'mixed',
     mediaTypes: ['comic', 'video'],
@@ -434,12 +445,17 @@
     linkPatterns: [SITE.linkPattern + '/archives/([1-9]\\d{0,14})(?:\\.html|/)(?:[?#]|$)'],
     idPattern: '^([1-9]\\d{0,14})$',
     defaultFeed: 'recommend',
+    layout: 'timeline',
+    pagination: 'infinite',
+    detailLayout: 'post',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'recommend', label: '推荐', layout: 'grid' },
+      { key: 'recommend', label: '推荐', layout: 'timeline', pagination: 'infinite' },
       {
         key: 'category',
         label: '分类',
-        layout: 'grid',
+        layout: 'timeline',
+        pagination: 'infinite',
         options: [
           { key: 'category', label: '分类', default: '', dynamic: true, options: [] },
         ],
@@ -447,7 +463,8 @@
       {
         key: 'tag',
         label: '标签',
-        layout: 'grid',
+        layout: 'timeline',
+        pagination: 'infinite',
         options: [
           { key: 'tagPage', label: '标签页', default: '1', options: TAG_PAGE_OPTIONS },
           { key: 'tag', label: '标签', default: '', dynamic: true, dependsOn: ['tagPage'], options: [] },
@@ -608,14 +625,29 @@
         ? 'comic'
         : (parsed.videoList.length > 0 ? 'video' : 'comic');
 
+      const detailMedia = [];
+      for (const v of parsed.videoList) {
+        detailMedia.push({
+          type: 'video',
+          preview: v.preview || cover || undefined,
+          chapterId: `video:${v.id}`,
+        });
+      }
+      for (const imgUrl of parsed.images) {
+        detailMedia.push({ type: 'image', url: imgUrl, preview: imgUrl });
+      }
       const result = {
         id,
         mediaType: workMediaType,
+        detailLayout: 'post',
         title,
         cover,
         url: base + path,
+        content: description,
         description,
         uploaded,
+        publishedAt: uploaded || undefined,
+        media: detailMedia,
         tags: tagItems.length ? [{ label: '标签', tags: tagItems }] : [],
         chapters,
       };

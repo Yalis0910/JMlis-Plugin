@@ -102,17 +102,26 @@
       (u) => typeof u === 'string' && /^https:\/\//i.test(u) && !/blank\.gif/i.test(u)
     );
     if (!cover) return null;
+    const authorName = String(v.name || '').trim();
     const item = {
       id: v.vkey,
       title: String(v.videoTitle),
       cover,
       coverAspect: 9 / 16,
       url: `${BASE}/shorties/${v.vkey}`,
-      subtitle: String(v.name || ''),
+      subtitle: authorName,
       mediaKind: 'video',
+      mediaType: 'video',
     };
+    if (authorName) {
+      item.authors = [authorName];
+      item.author = { name: authorName };
+    }
     const likes = Number(v.likeNumber);
-    if (Number.isFinite(likes) && likes > 0) item.likes = Math.round(likes);
+    if (Number.isFinite(likes) && likes > 0) {
+      item.likes = Math.round(likes);
+      item.stats = { likes: Math.round(likes) };
+    }
     return item;
   }
 
@@ -219,7 +228,7 @@
     apiVersion: 1,
     key: 'shorties',
     name: 'Pornhub Shorties',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'shortvideo',
@@ -234,7 +243,10 @@
     linkPatterns: ['pornhub\\.com/shorties/([a-z0-9]{5,64})(?:[/?#]|$)'],
     idPattern: '^[a-z0-9]{5,64}$',
     defaultFeed: 'recommend',
-    feeds: [{ key: 'recommend', label: '推荐' }],
+    layout: 'shortVideo',
+    pagination: 'infinite',
+    browseLayout: 'grid',
+    feeds: [{ key: 'recommend', label: '推荐', layout: 'shortVideo', pagination: 'infinite' }],
     settings: [
       {
         key: 'quality',
