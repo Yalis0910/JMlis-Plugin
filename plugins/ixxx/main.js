@@ -882,7 +882,7 @@
     apiVersion: 1,
     key: 'ixxx',
     name: 'iXXX',
-    version: '1.0.0',
+    version: '1.0.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'adult',
@@ -998,15 +998,12 @@
       return buildListResult(pageData, page);
     },
 
-    async detail(id, preview) {
+    async detail(id) {
       const url = normalizeWorkId(id);
       if (!url) {
         throw Jmlis.error('NOT_FOUND', '影片编号无效');
       }
-      const cached = itemCache.get(url);
-      const item = preview && (preview.id === id || preview.id === url)
-        ? preview
-        : (cached || {});
+      const item = itemCache.get(url) || {};
       const authors = Array.isArray(item.authors)
         ? Array.from(new Set(
             item.authors

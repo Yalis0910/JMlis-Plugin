@@ -4,7 +4,7 @@
   "name": "JMlis 插件仓库",
   "description": "JMlis 漫画、小说与视频扩展插件仓库（支持在线订阅、校验与更新）",
   "homepage": "https://github.com/Yalis0910/JMlis-Plugin",
-  "updatedAt": "2026-12-30T06:20:17.242Z",
+  "updatedAt": "2026-12-30T07:00:24.555Z",
   "plugins": [
     {
       "key": "acfan",
@@ -576,7 +576,7 @@
     {
       "key": "ixxx",
       "name": "iXXX",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -584,7 +584,7 @@
       "language": "en",
       "description": "综合成人视频搜索，常见来源优先原生播放，其他来源使用网页播放",
       "file": "plugins/ixxx/main.js",
-      "sha256": "d96f1fb1dd4fa5c856aa5190c40b0cbe272b575df2987b52b198ab08fe65e9fd",
+      "sha256": "edac95f69d9baa29a308ecf175400c006571930288989d170a34019590c738a7",
       "domains": [
         "ixxx.com",
         "xh.partners",
@@ -666,7 +666,7 @@
     {
       "key": "koreanbj_recording",
       "name": "KoreanBJ.club 录播",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -674,7 +674,7 @@
       "language": "ko",
       "description": "韩国主播录播，支持热门、分页、搜索与原生播放",
       "file": "plugins/koreanbj_recording/main.js",
-      "sha256": "d3796e0c4c2e5b655316d14ade6f53e4509883405d8df8807910aec0d35d8f3a",
+      "sha256": "c6d8a4c275c18dd1ad64f3361cc4ab2cea8d4bb14d341606f9c124a15ca02eb7",
       "domains": [
         "koreanbj.club",
         "io12379storege.xyz"
@@ -1251,7 +1251,7 @@
     {
       "key": "stripchat_asia",
       "name": "Stripchat 亚洲直播",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -1259,7 +1259,7 @@
       "language": "en",
       "description": "中国与亚洲公开直播间",
       "file": "plugins/stripchat_asia/main.js",
-      "sha256": "c159ee4e14e933612543a1a2c3f38a33974b709c880f4f2f6d292c37e434a759",
+      "sha256": "4a4da3edc5896f2efcf6ce1746eb506236c60419fbfba9ea4513271623d0d1bf",
       "domains": [
         "stripchat.com"
       ],
@@ -1342,7 +1342,7 @@
     {
       "key": "tikporn",
       "name": "Tik.porn",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -1350,7 +1350,7 @@
       "language": "en",
       "description": "竖屏短视频推荐，支持连续播放和搜索",
       "file": "plugins/tikporn/main.js",
-      "sha256": "ec810437fe4c2049735999380243869142f39e1dfe9ce8049c3d43bc41cf1293",
+      "sha256": "1e3b5058dce65c8807616daf178841cabf3568a93c28f67f6fdc799885b8208c",
       "domains": [
         "tik.porn"
       ],
@@ -1361,7 +1361,7 @@
     {
       "key": "tubesafari",
       "name": "TubeSafari",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -1369,7 +1369,7 @@
       "language": "en",
       "description": "综合成人视频搜索，常见来源优先原生播放，其他来源使用网页播放",
       "file": "plugins/tubesafari/main.js",
-      "sha256": "32d50082d5dd8f886cfdc68b2c292ffe79ba56fe4e72458c3384248143225e54",
+      "sha256": "a298292312810da4901602a8a734899cdc8160971381f71aaea5b49ab3bbd47d",
       "domains": [
         "tubesafari.com",
         "xhcdn.com",

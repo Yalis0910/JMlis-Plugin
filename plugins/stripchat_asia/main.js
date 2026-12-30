@@ -81,6 +81,19 @@
     return out;
   }
 
+  function isCloudflareResponse(res) {
+    if (!res || (res.status !== 403 && res.status !== 503)) return false;
+    const server = String((res.headers && res.headers.server) || '').toLowerCase();
+    const body = String(res.body || '').toLowerCase();
+    return (
+      server.includes('cloudflare') ||
+      body.includes('attention required') ||
+      body.includes('you have been blocked') ||
+      body.includes('cf-browser-verification') ||
+      body.includes('challenges.cloudflare.com')
+    );
+  }
+
   async function fetchJson(ctx, path) {
     const res = await ctx.http.get(BASE + path, {
       headers: { Referer: `${BASE}/` },
@@ -92,8 +105,13 @@
     if (res.status === 404) {
       throw Jmlis.error('NOT_FOUND', '直播间不存在', { statusCode: 404 });
     }
+    if (isCloudflareResponse(res)) {
+      throw Jmlis.error('CLOUDFLARE', '站点触发 Cloudflare 安全验证，请完成验证后重试', {
+        statusCode: res.status,
+      });
+    }
     if (res.status < 200 || res.status >= 300) {
-      throw Jmlis.error('HTTP', '直播请求失败', { statusCode: res.status });
+      throw Jmlis.error('HTTP', `直播请求失败 (HTTP ${res.status})`, { statusCode: res.status });
     }
     try {
       return JSON.parse(String(res.body || ''));
@@ -116,7 +134,20 @@
       const stream = String((row && row.streamName) || id);
       if (!ID_RE.test(id) || !STREAM_RE.test(stream)) continue;
       delete saved[id];
-      saved[id] = { stream, hls: String((row && row.hlsPlaylist) || ''), at: now };
+      const title = String((row && row.username) || '').trim();
+      const cover = safeCover(
+        row && (row.previewUrlThumbBig || row.previewUrlThumbSmall || row.avatarUrl)
+      );
+      const viewers = Number(row && row.viewersCount);
+      const entry = {
+        stream,
+        hls: String((row && row.hlsPlaylist) || ''),
+        at: now,
+      };
+      if (title) entry.title = title;
+      if (cover) entry.cover = cover;
+      if (Number.isFinite(viewers) && viewers > 0) entry.views = viewers;
+      saved[id] = entry;
     }
     const ids = Object.keys(saved);
     const excess = Math.max(0, ids.length - ROOM_CACHE_LIMIT);
@@ -198,7 +229,7 @@
     apiVersion: 1,
     key: 'stripchat_asia',
     name: 'Stripchat 亚洲直播',
-    version: '1.0.0',
+    version: '1.0.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'live',
@@ -259,21 +290,25 @@
       };
     },
 
-    async detail(value, preview) {
+    async detail(value) {
       const id = validId(value);
-      if (preview && preview.id === id && preview.title && (await getCachedRoom(this, id))) {
-        return {
+      const cached = await getCachedRoom(this, id);
+      if (cached && cached.title) {
+        const out = {
           id,
-          title: String(preview.title),
-          cover: safeCover(preview.cover),
+          title: String(cached.title),
+          cover: safeCover(cached.cover),
           coverAspect: 16 / 9,
-          url: `${BASE}/${encodeURIComponent(preview.title)}`,
+          url: `${BASE}/${encodeURIComponent(cached.title)}`,
           description: '',
           authors: [],
           tags: [],
           chapters: null,
           mediaType: 'video',
         };
+        const views = Number(cached.views);
+        if (Number.isFinite(views) && views > 0) out.views = views;
+        return out;
       }
       const { user } = await fetchRoom(this, value);
       return {

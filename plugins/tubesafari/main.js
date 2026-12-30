@@ -561,7 +561,7 @@
     apiVersion: 1,
     key: 'tubesafari',
     name: 'TubeSafari',
-    version: '1.0.0',
+    version: '1.0.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'adult',
@@ -640,11 +640,10 @@
       return listing(this.http, keyword, req, false, '');
     },
 
-    async detail(id, preview) {
+    async detail(id) {
       const vid = validId(id);
       const url = `${BASE}/video?id=${encodeURIComponent(vid)}`;
-      const cached = itemCache.get(vid);
-      const item = preview && preview.id === vid ? preview : (cached || {});
+      const item = itemCache.get(vid) || {};
       let title = typeof item.title === 'string' && item.title ? item.title : '';
       let cover = typeof item.cover === 'string' && mediaLink(item.cover) ? mediaLink(item.cover) : '';
       if (!title || !cover) {

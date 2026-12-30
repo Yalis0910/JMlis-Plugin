@@ -230,7 +230,7 @@
     apiVersion: 1,
     key: 'koreanbj_recording',
     name: 'KoreanBJ.club 录播',
-    version: '1.0.0',
+    version: '1.0.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'recording',
@@ -289,17 +289,17 @@
       return fetchList(this, '/?' + params.toString(), page);
     },
 
-    async detail(value, preview) {
+    async detail(value) {
       const id = validId(value);
       const url = BASE + '/video/' + id + '/';
       const doc = await Jmlis.html.parse(await fetchText(this, '/video/' + id + '/'));
       const h1 = doc.selectFirst('h1');
-      const title = Jmlis.utils.collapseWhitespace((h1 ? h1.text() : '') || (preview && preview.title) || '');
+      const title = Jmlis.utils.collapseWhitespace(h1 ? h1.text() : '');
       const ogImg = doc.selectFirst('meta[property="og:image"]');
-      const cover = safeSiteUrl((ogImg ? ogImg.attr('content') : '') || (preview && preview.cover) || '');
+      const cover = safeSiteUrl(ogImg ? ogImg.attr('content') : '');
       if (!title || !cover) throw Jmlis.error('NOT_FOUND', '录播不存在');
       const durEl = doc.selectFirst('[itemprop="duration"]');
-      const duration = Jmlis.utils.collapseWhitespace((durEl ? durEl.attr('content') : '') || (preview && preview.duration) || '');
+      const duration = Jmlis.utils.collapseWhitespace(durEl ? durEl.attr('content') : '');
       const seenTags = new Set();
       const tags = [];
       for (const node of doc.select('.tags-list a')) {

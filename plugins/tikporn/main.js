@@ -121,11 +121,29 @@
     return astToPlainText(frag.__raw);
   }
 
+  function isCloudflareResponse(res) {
+    if (!res || (res.status !== 403 && res.status !== 503)) return false;
+    const server = String((res.headers && res.headers.server) || '').toLowerCase();
+    const body = String(res.body || '').toLowerCase();
+    return (
+      server.includes('cloudflare') ||
+      body.includes('attention required') ||
+      body.includes('you have been blocked') ||
+      body.includes('cf-browser-verification') ||
+      body.includes('challenges.cloudflare.com')
+    );
+  }
+
   async function fetchPageProps(ctx, path) {
     const res = await ctx.http.get(`${BASE}${path}`, { timeout: 30000 });
     if (res.status === 404) throw Jmlis.error('NOT_FOUND', '影片不存在');
+    if (isCloudflareResponse(res)) {
+      throw Jmlis.error('CLOUDFLARE', '站点触发 Cloudflare 安全验证，请完成验证后重试', {
+        statusCode: res.status,
+      });
+    }
     if (res.status < 200 || res.status >= 300) {
-      throw Jmlis.error('HTTP', '短视频请求失败', { statusCode: res.status });
+      throw Jmlis.error('HTTP', `短视频请求失败 (HTTP ${res.status})`, { statusCode: res.status });
     }
     const body = String(res.body || '');
     if (body.length > MAX_BODY_BYTES) throw Jmlis.error('PARSE', '短视频数据解析失败');
@@ -162,7 +180,7 @@
     apiVersion: 1,
     key: 'tikporn',
     name: 'Tik.porn',
-    version: '1.0.0',
+    version: '1.0.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'shortvideo',
@@ -325,6 +343,11 @@
       if (page > 1) return { items: [], page, hasNext: false };
       const url = `${BASE}/video/${vid}`;
       const res = await this.http.get(url, { timeout: 30000 });
+      if (isCloudflareResponse(res)) {
+        throw Jmlis.error('CLOUDFLARE', '站点触发 Cloudflare 安全验证，请完成验证后重试', {
+          statusCode: res.status,
+        });
+      }
       this.http.ensureOk(res);
       const doc = await Jmlis.html.parse(String(res.body || ''));
       const area = doc.selectFirst('[class*="topComments"]');
