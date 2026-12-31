@@ -4,7 +4,7 @@
   "name": "JMlis 插件仓库",
   "description": "JMlis 漫画、小说与视频扩展插件仓库（支持在线订阅、校验与更新）",
   "homepage": "https://github.com/Yalis0910/JMlis-Plugin",
-  "updatedAt": "2026-12-31T07:14:16.532Z",
+  "updatedAt": "2026-12-31T08:42:01.916Z",
   "plugins": [
     {
       "key": "acfan",
@@ -570,21 +570,25 @@
     {
       "key": "iwara",
       "name": "Iwara",
-      "version": "1.1.1",
-      "minAppVersion": "3.0.0",
+      "version": "2.0.0",
+      "minAppVersion": "3.1.1",
       "maxAppVersion": null,
-      "type": "video",
+      "type": "mixed",
+      "mediaTypes": [
+        "video",
+        "comic"
+      ],
       "category": "anime",
-      "language": "en",
-      "description": "动画与创作视频，支持热门、搜索、评论与多清晰度播放",
+      "language": "multi",
+      "description": "Iwara 动画视频与图集，支持作者主页、用户与标签搜索、关注、收藏播放列表、点赞与多清晰度播放",
       "file": "plugins/iwara/main.js",
-      "sha256": "9713b6ca76d71a2855fd8c2534bdd53aa8e6aed7f2cf964f36f699f376341f64",
+      "sha256": "b8e492e2e9f81491b751e15dba86804ed26508c32e27453b6b421b1e04b9953b",
       "domains": [
         "iwara.tv"
       ],
       "networkMode": "browser",
       "vpnHint": true,
-      "accountType": null
+      "accountType": "password"
     },
     {
       "key": "ixxx",
