@@ -128,7 +128,7 @@
     apiVersion: 1,
     key: 'cam4',
     name: 'CAM4',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'live',
@@ -142,10 +142,16 @@
     imageHeaders: { Referer: `${BASE}/` },
     idPattern: '^[A-Za-z0-9_]{1,80}$',
     defaultFeed: 'popular',
+    layout: 'grid',
+    pagination: 'infinite',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
       {
         key: 'popular',
         label: '热门',
+        layout: 'grid',
+        pagination: 'infinite',
         options: [
           {
             key: 'gender',

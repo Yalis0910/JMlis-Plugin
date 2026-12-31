@@ -118,7 +118,7 @@
     apiVersion: 1,
     key: 'popkontv_shortvideo',
     name: 'PopkonTV 短视频',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'shortvideo',
@@ -133,7 +133,11 @@
     idPattern: '^[1-9]\\d{0,8}$',
     linkPatterns: ['popkontv\\.com/clip/([1-9]\\d{0,8})(?:[/?#]|$)'],
     defaultFeed: 'recommend',
-    feeds: [{ key: 'recommend', label: '推荐' }],
+    layout: 'shortVideo',
+    pagination: 'infinite',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
+    feeds: [{ key: 'recommend', label: '推荐', layout: 'shortVideo', pagination: 'infinite' }],
 
     async feed(key, req = {}) {
       if (key !== 'recommend') throw Jmlis.error('CONFIG', '未知视频列表');

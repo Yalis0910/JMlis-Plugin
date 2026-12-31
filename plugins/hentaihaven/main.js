@@ -123,7 +123,7 @@
     apiVersion: 1,
     key: 'hentaihaven',
     name: 'HentaiHaven',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'anime',
@@ -137,7 +137,11 @@
     imageHeaders: { Referer: `${BASE}/` },
     idPattern: '^[a-z0-9-]{1,240}$',
     defaultFeed: 'trending',
-    feeds: [{ key: 'trending', label: '热门' }],
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
+    feeds: [{ key: 'trending', label: '热门', layout: 'grid', pagination: 'paged' }],
     searchHint: '搜索作品名称或关键词',
 
     async feed(key, req = {}) {

@@ -284,7 +284,7 @@
     apiVersion: 1,
     key: 'pornhub',
     name: 'Pornhub',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'adult',
@@ -313,11 +313,17 @@
       },
     ],
     defaultFeed: 'recommend',
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'recommend', label: '推荐' },
+      { key: 'recommend', label: '推荐', layout: 'grid', pagination: 'paged' },
       {
         key: 'categories',
         label: '分类',
+        layout: 'grid',
+        pagination: 'paged',
         options: [
           {
             key: 'category',

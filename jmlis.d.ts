@@ -15,7 +15,7 @@ export type PluginConcreteMediaType = 'comic' | 'novel' | 'video';
 export type PluginMediaType = PluginConcreteMediaType | 'mixed';
 export type PluginBrowseLayout = 'grid' | 'list' | 'timeline' | 'shortVideo' | 'masonry';
 export type PluginPaginationMode = 'paged' | 'infinite';
-export type PluginDetailLayout = 'standard' | 'post' | 'gallery';
+export type PluginDetailLayout = 'standard' | 'post' | 'gallery' | 'article';
 
 /**
  * The 14 category values explicitly recognized by the JMlis Flutter client UI.
@@ -123,7 +123,7 @@ export interface PluginFeedDef {
   layout?: PluginBrowseLayout;
   /** Optional pagination override (`'paged'` or `'infinite'`). Defaults based on `layout`. */
   pagination?: PluginPaginationMode;
-  /** Optional detail template override (`'standard' | 'post' | 'gallery'`). */
+  /** Optional detail template override (`'standard' | 'post' | 'gallery' | 'article'`). */
   detailLayout?: PluginDetailLayout;
   options?: PluginFilterDef[];
 }
@@ -211,6 +211,22 @@ export interface PluginWorkStats {
   bookmarks?: number;
 }
 
+export interface PluginContentBlock {
+  type: 'text' | 'image' | 'video';
+  text?: string;
+  heading?: boolean;
+  /** Original image URL (for videos, playback resolves fresh URLs via `videos(workId, chapterId)`). */
+  url?: string;
+  /** Thumbnail or video poster HTTPS URL. */
+  preview?: string;
+  /** Aspect ratio (width / height) in `(0.2, 5.0)`. */
+  aspect?: number;
+  caption?: string;
+  duration?: string;
+  chapterId?: string;
+  title?: string;
+}
+
 export interface PluginWorkItem {
   id: string;
   title: string;
@@ -251,6 +267,8 @@ export interface PluginWorkItem {
   /** Optional featured/top comment preview shown beneath `timeline` cards. */
   topComment?: PluginComment | null;
   locked?: boolean;
+  /** Set true for live-streaming rooms to display a LIVE indicator pill. */
+  isLive?: boolean;
 }
 
 export interface PluginWorkPage {
@@ -325,9 +343,12 @@ export interface PluginWorkDetail {
   community?: string;
   communitySearch?: PluginSearchTarget | null;
   media?: PluginMediaAttachment[];
+  /** Ordered rich article blocks (`text | image | video`) rendered natively in `article` detail layout. */
+  blocks?: PluginContentBlock[];
   stats?: PluginWorkStats;
   topComment?: PluginComment | null;
   locked?: boolean;
+  isLive?: boolean;
 }
 
 export interface PluginImageTransform {

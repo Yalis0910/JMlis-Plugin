@@ -360,7 +360,7 @@
         cover,
         coverImages: coverImgs,
         mediaType: 'comic',
-        detailLayout: 'post',
+        detailLayout: 'article',
         uploaded: publishedAt,
         publishedAt: publishedAt || undefined,
         media,
@@ -425,7 +425,7 @@
     apiVersion: 1,
     key: SITE.key,
     name: SITE.name,
-    version: '1.1.0',
+    version: '1.2.0',
     minAppVersion: '3.1.1',
     type: 'mixed',
     mediaTypes: ['comic', 'video'],
@@ -447,15 +447,16 @@
     defaultFeed: 'recommend',
     layout: 'timeline',
     pagination: 'infinite',
-    detailLayout: 'post',
+    detailLayout: 'article',
     browseLayout: 'grid',
     feeds: [
-      { key: 'recommend', label: '推荐', layout: 'timeline', pagination: 'infinite' },
+      { key: 'recommend', label: '推荐', layout: 'timeline', pagination: 'infinite', detailLayout: 'article' },
       {
         key: 'category',
         label: '分类',
         layout: 'timeline',
         pagination: 'infinite',
+        detailLayout: 'article',
         options: [
           { key: 'category', label: '分类', default: '', dynamic: true, options: [] },
         ],
@@ -465,6 +466,7 @@
         label: '标签',
         layout: 'timeline',
         pagination: 'infinite',
+        detailLayout: 'article',
         options: [
           { key: 'tagPage', label: '标签页', default: '1', options: TAG_PAGE_OPTIONS },
           { key: 'tag', label: '标签', default: '', dynamic: true, dependsOn: ['tagPage'], options: [] },
@@ -593,10 +595,18 @@
         tagItems.push({ name, keyword: name });
       }
 
-      const description = parsed.blocks
-        .filter((b) => b.type === 'text')
-        .map((b) => b.text)
-        .join('\n\n');
+      const isNoiseText = (txt) => {
+        const s = String(txt || '').trim();
+        if (!s) return true;
+        if (/^(?:正文内容|热门大赛|发现更多热门内容|热门吃瓜|相关推荐|精彩推荐|猜你喜欢)$/.test(s)) return true;
+        if (/^下载(?:每日大赛|51吃瓜|黑料(?:网|不打烊)?)\s*APP/i.test(s)) return true;
+        return false;
+      };
+      const cleanedBlocks = parsed.blocks.filter((b) => b.type !== 'text' || !isNoiseText(b.text));
+      const textBlocks = cleanedBlocks.filter((b) => b.type === 'text');
+      const description = textBlocks.length
+        ? textBlocks.map((b) => b.text).join('\n\n')
+        : parsed.blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n\n');
 
       const chapters = [];
       if (parsed.images.length > 0) {
@@ -625,6 +635,15 @@
         ? 'comic'
         : (parsed.videoList.length > 0 ? 'video' : 'comic');
 
+      const detailBlocks = (cleanedBlocks.length ? cleanedBlocks : parsed.blocks).map((b) => {
+        if (b.type === 'text') return { type: 'text', text: b.text };
+        if (b.type === 'image') return { type: 'image', url: b.url, preview: b.url };
+        return {
+          type: 'video',
+          preview: b.preview || cover || undefined,
+          chapterId: `video:${b.id}`,
+        };
+      });
       const detailMedia = [];
       for (const v of parsed.videoList) {
         detailMedia.push({
@@ -639,7 +658,7 @@
       const result = {
         id,
         mediaType: workMediaType,
-        detailLayout: 'post',
+        detailLayout: 'article',
         title,
         cover,
         url: base + path,
@@ -648,6 +667,7 @@
         uploaded,
         publishedAt: uploaded || undefined,
         media: detailMedia,
+        blocks: detailBlocks,
         tags: tagItems.length ? [{ label: '标签', tags: tagItems }] : [],
         chapters,
       };

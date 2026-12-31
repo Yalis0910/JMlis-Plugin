@@ -222,7 +222,7 @@
     apiVersion: 1,
     key: 'eporner',
     name: 'Eporner',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'adult',
@@ -237,11 +237,17 @@
     idPattern: '^[A-Za-z0-9]{1,32}$',
     defaultFeed: 'recommended',
     searchHint: '搜索作品名或标签',
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'recommended', label: '推荐', options: BROWSE_FILTERS },
+      { key: 'recommended', label: '推荐', options: BROWSE_FILTERS, layout: 'grid', pagination: 'paged' },
       {
         key: 'categories',
         label: '分类',
+        layout: 'grid',
+        pagination: 'paged',
         options: [
           { key: 'category', label: '分类', default: 'all', dynamic: true, options: [] },
         ],

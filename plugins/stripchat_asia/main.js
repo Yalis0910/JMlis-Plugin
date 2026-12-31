@@ -229,7 +229,7 @@
     apiVersion: 1,
     key: 'stripchat_asia',
     name: 'Stripchat 亚洲直播',
-    version: '1.0.1',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'live',
@@ -243,7 +243,11 @@
     imageHeaders: { Referer: `${BASE}/` },
     idPattern: '^[1-9]\\d{5,11}$',
     defaultFeed: 'asia',
-    feeds: [{ key: 'asia', label: '亚洲' }],
+    layout: 'grid',
+    pagination: 'infinite',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
+    feeds: [{ key: 'asia', label: '亚洲', layout: 'grid', pagination: 'infinite' }],
 
     async feed(key, req = {}) {
       if (key !== 'asia') throw Jmlis.error('CONFIG', '未知直播列表');

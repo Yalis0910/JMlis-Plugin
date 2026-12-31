@@ -116,7 +116,7 @@
     apiVersion: 1,
     key: 'story69',
     name: '69成人小说网',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'novel',
     category: 'novel',
@@ -130,11 +130,16 @@
     linkPatterns: ['69story\\.com/article/(\\d+)-'],
     idPattern: '^\\d{1,12}$',
     defaultFeed: 'latest',
+    layout: 'list',
+    pagination: 'paged',
+    detailLayout: 'standard',
     feeds: [
-      { key: 'latest', label: '最新' },
+      { key: 'latest', label: '最新', layout: 'list', pagination: 'paged' },
       {
         key: 'categories',
         label: '分类',
+        layout: 'list',
+        pagination: 'paged',
         options: [
           {
             key: 'category',

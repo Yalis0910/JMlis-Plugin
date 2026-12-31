@@ -267,7 +267,7 @@
     apiVersion: 1,
     key: 'pornpics',
     name: 'PornPics',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'gallery',
@@ -281,12 +281,18 @@
     linkPatterns: ['pornpics\\.com/(?:[a-z]{2}/)?galleries/([a-z0-9-]+-\\d+)/'],
     idPattern: '^[a-z0-9-]+-\\d{1,12}$',
     defaultFeed: 'rating',
+    layout: 'masonry',
+    pagination: 'infinite',
+    detailLayout: 'gallery',
     feeds: [
-      { key: 'rating', label: '排行' },
-      { key: 'popular', label: '热门' },
+      { key: 'rating', label: '排行', layout: 'masonry', pagination: 'infinite', detailLayout: 'gallery' },
+      { key: 'popular', label: '热门', layout: 'masonry', pagination: 'infinite', detailLayout: 'gallery' },
       {
         key: 'categories',
         label: '分类',
+        layout: 'masonry',
+        pagination: 'infinite',
+        detailLayout: 'gallery',
         options: [
           {
             key: 'category',

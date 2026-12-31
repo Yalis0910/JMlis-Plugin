@@ -122,7 +122,7 @@
     apiVersion: 1,
     key: 'cool18',
     name: '禁忌书屋',
-    version: '1.0.1',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'novel',
     category: 'novel',
@@ -144,12 +144,17 @@
     linkPatterns: ['cool18\\.com/bbs4/index\\.php\\?[^\\s#]*?tid=([0-9]+)'],
     idPattern: '^[1-9]\\d{0,12}$',
     defaultFeed: 'recommend',
+    layout: 'list',
+    pagination: 'paged',
+    detailLayout: 'standard',
     feeds: [
-      { key: 'recommend', label: '精华' },
-      { key: 'popular', label: '热门' },
+      { key: 'recommend', label: '精华', layout: 'list', pagination: 'paged' },
+      { key: 'popular', label: '热门', layout: 'list', pagination: 'paged' },
       {
         key: 'categories',
         label: '分类',
+        layout: 'list',
+        pagination: 'paged',
         options: [
           {
             key: 'category',

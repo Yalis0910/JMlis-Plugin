@@ -168,7 +168,7 @@
     apiVersion: 1,
     key: 'soop',
     name: 'SOOP',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'live',
@@ -185,10 +185,14 @@
       'play\\.sooplive\\.(?:co\\.kr|com)/([A-Za-z0-9_]{1,64}/[1-9]\\d{0,11})(?:[/?#]|$)',
     ],
     defaultFeed: 'sexy',
+    layout: 'grid',
+    pagination: 'infinite',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'sexy', label: '性感直播' },
-      { key: 'sexyDance', label: '性感舞蹈' },
-      { key: 'bikini', label: '比基尼' },
+      { key: 'sexy', label: '性感直播', layout: 'grid', pagination: 'infinite' },
+      { key: 'sexyDance', label: '性感舞蹈', layout: 'grid', pagination: 'infinite' },
+      { key: 'bikini', label: '比基尼', layout: 'grid', pagination: 'infinite' },
     ],
 
     async feed(key, req = {}) {

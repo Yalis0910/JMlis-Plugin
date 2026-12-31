@@ -103,7 +103,7 @@
     apiVersion: 1,
     key: 'nhentai',
     name: 'nhentai',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'doujin',
@@ -134,10 +134,16 @@
     ],
 
     defaultFeed: 'popular',
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
       {
         key: 'popular',
         label: '热门 / 排行榜',
+        layout: 'grid',
+        pagination: 'paged',
         options: [
           {
             key: 'period',
@@ -152,8 +158,8 @@
           },
         ],
       },
-      { key: 'latest', label: '最新' },
-      { key: 'category', label: '分类', options: browseFilters },
+      { key: 'latest', label: '最新', layout: 'grid', pagination: 'paged' },
+      { key: 'category', label: '分类', options: browseFilters, layout: 'grid', pagination: 'paged' },
     ],
 
     searchHint: '支持 tag:"big breasts"、artist:xxx、-yaoi、pages:>20 等站内语法',

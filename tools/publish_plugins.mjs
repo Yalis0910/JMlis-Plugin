@@ -50,7 +50,7 @@ const VALID_CATEGORIES = new Set([
 const VALID_NETWORK_MODES = new Set(['native', 'auto', 'browser']);
 const VALID_LAYOUTS = new Set(['grid', 'list', 'timeline', 'shortVideo', 'masonry']);
 const VALID_PAGINATIONS = new Set(['paged', 'infinite']);
-const VALID_DETAIL_LAYOUTS = new Set(['standard', 'post', 'gallery']);
+const VALID_DETAIL_LAYOUTS = new Set(['standard', 'post', 'gallery', 'article']);
 const VALID_SETTING_TYPES = new Set(['select', 'switch', 'text']);
 const RESERVED_KEYS = new Set([
   'jm', 'local', 'system', 'builtin', 'default',

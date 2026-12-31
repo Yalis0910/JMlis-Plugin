@@ -401,7 +401,7 @@
     apiVersion: 1,
     key: 'spankbang',
     name: 'SpankBang',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'adult',
@@ -427,11 +427,17 @@
     linkPatterns: ['spankbang\\.com/([a-z0-9]+/video/[^/?#]+)'],
     idPattern: '^[a-z0-9]{1,12}/(?:video/)?[^/?#]{1,240}$',
     defaultFeed: 'recommended',
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'recommended', label: '推荐' },
+      { key: 'recommended', label: '推荐', layout: 'grid', pagination: 'paged' },
       {
         key: 'categories',
         label: '分类',
+        layout: 'grid',
+        pagination: 'paged',
         options: [
           {
             key: 'range',

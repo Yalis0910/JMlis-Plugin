@@ -250,7 +250,7 @@
     apiVersion: 1,
     key: 'soop_recording',
     name: 'SOOP 录播',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'recording',
@@ -264,10 +264,14 @@
     imageHeaders: { Referer: ORIGIN + '/' },
     idPattern: '^[1-9]\\d{0,11}$',
     defaultFeed: 'sexyDance',
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'sexyDance', label: '性感舞蹈' },
-      { key: 'bikini', label: '比基尼' },
-      { key: 'lingerie', label: '内衣' },
+      { key: 'sexyDance', label: '性感舞蹈', layout: 'grid', pagination: 'paged' },
+      { key: 'bikini', label: '比基尼', layout: 'grid', pagination: 'paged' },
+      { key: 'lingerie', label: '内衣', layout: 'grid', pagination: 'paged' },
     ],
 
     async feed(key, req = {}) {

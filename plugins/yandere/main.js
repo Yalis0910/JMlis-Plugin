@@ -34,7 +34,7 @@
     apiVersion: 1,
     key: 'yandere',
     name: 'yande.re',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'illustration',
@@ -47,10 +47,17 @@
     imageHeaders: { Referer: BASE + '/' },
     idPattern: '^\\d{1,12}$',
     defaultFeed: 'popular',
+    layout: 'masonry',
+    pagination: 'infinite',
+    detailLayout: 'gallery',
+    browseLayout: 'grid',
     feeds: [
       {
         key: 'popular',
         label: '热门',
+        layout: 'masonry',
+        pagination: 'infinite',
+        detailLayout: 'gallery',
         options: [
           { key: 'rating', label: '站点分级', default: 'safe', options: ratingValues },
           {

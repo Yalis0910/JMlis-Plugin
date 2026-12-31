@@ -96,7 +96,7 @@
     apiVersion: 1,
     key: 'eroasmr',
     name: 'EroASMR',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'asmr',
@@ -109,10 +109,16 @@
     media: { mode: 'native', scope: 'session', origin: BASE },
     imageHeaders: { Referer: `${BASE}/` },
     defaultFeed: 'latest',
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
       {
         key: 'latest',
         label: '最新',
+        layout: 'grid',
+        pagination: 'paged',
         options: [
           { key: 'category', label: '分类', default: '', dynamic: true, options: [] },
         ],

@@ -236,7 +236,7 @@
     apiVersion: 1,
     key: 'iwara',
     name: 'Iwara',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'anime',
@@ -251,7 +251,11 @@
     linkPatterns: ['iwara\\.tv/video/([A-Za-z0-9]{8,32})'],
     idPattern: '^[A-Za-z0-9]{8,32}$',
     defaultFeed: 'popular',
-    feeds: [{ key: 'popular', label: '热门' }],
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
+    feeds: [{ key: 'popular', label: '热门', layout: 'grid', pagination: 'paged' }],
     searchHint: '搜索 MMD、动画或作者',
 
     async feed(key, req = {}) {

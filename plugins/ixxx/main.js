@@ -882,7 +882,7 @@
     apiVersion: 1,
     key: 'ixxx',
     name: 'iXXX',
-    version: '1.0.1',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'adult',
@@ -925,11 +925,17 @@
     linkPatterns: ['((?:https?://)?(?:www\\.)?ixxx\\.com/out/\\?[^\\s#]+)'],
     defaultFeed: 'ranking',
     searchHint: '搜索作品名或标签',
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'ranking', label: '排行榜' },
+      { key: 'ranking', label: '排行榜', layout: 'grid', pagination: 'paged' },
       {
         key: 'categories',
         label: '分类',
+        layout: 'grid',
+        pagination: 'paged',
         options: [
           { key: 'range', label: '范围', default: '0', dynamic: true, options: [] },
           { key: 'category', label: '分类', default: '', dynamic: true, dependsOn: ['range'], options: [] },

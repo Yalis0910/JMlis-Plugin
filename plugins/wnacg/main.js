@@ -355,7 +355,7 @@
     apiVersion: 1,
     key: 'wnacg',
     name: '绅士漫画',
-    version: '1.1.3',
+    version: '1.2.0',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'doujin',
@@ -386,11 +386,17 @@
     ],
     idPattern: '^(?:(?:[Ww][Nn][Aa][Cc][Gg]|[Ww][Nn])\\s*)?(\\d{1,9})$',
     defaultFeed: 'ranking',
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'latest', label: '最新' },
+      { key: 'latest', label: '最新', layout: 'grid', pagination: 'paged' },
       {
         key: 'ranking',
         label: '排行榜',
+        layout: 'grid',
+        pagination: 'paged',
         options: [
           {
             key: 'period',
@@ -408,6 +414,8 @@
       {
         key: 'category',
         label: '分类',
+        layout: 'grid',
+        pagination: 'paged',
         options: [
           { key: 'category', label: '类别', default: '1', options: CATEGORIES },
         ],

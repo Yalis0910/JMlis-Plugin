@@ -97,7 +97,7 @@
     apiVersion: 1,
     key: 'camwhoresbay_recording',
     name: 'CamwhoresBay 亚洲录播',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'recording',
@@ -112,10 +112,14 @@
     idPattern: '^[1-9]\\d{0,8}/[a-z0-9-]+$',
     linkPatterns: ['camwhoresbay\\.com/videos/(([1-9]\\d{0,8})/[a-z0-9-]+)/'],
     defaultFeed: 'korean',
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'korean', label: '韩国' },
-      { key: 'japanese', label: '日本' },
-      { key: 'chinese', label: '中国' },
+      { key: 'korean', label: '韩国', layout: 'grid', pagination: 'paged' },
+      { key: 'japanese', label: '日本', layout: 'grid', pagination: 'paged' },
+      { key: 'chinese', label: '中国', layout: 'grid', pagination: 'paged' },
     ],
 
     async feed(key, req = {}) {

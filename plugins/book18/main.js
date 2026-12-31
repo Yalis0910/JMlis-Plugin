@@ -130,7 +130,7 @@
     apiVersion: 1,
     key: 'book18',
     name: '色文网',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'novel',
     category: 'novel',
@@ -144,14 +144,19 @@
     linkPatterns: ['book18\\.org/(chapters/[^/?#\\s]+|[0-9]+)'],
     idPattern: '^(?:[1-9]\\d*|chapters/[^/?#\\r\\n]+)$',
     defaultFeed: 'recommend',
+    layout: 'list',
+    pagination: 'paged',
+    detailLayout: 'standard',
     feeds: [
-      { key: 'recommend', label: '推荐' },
-      { key: 'popular', label: '热门' },
-      { key: 'latest', label: '最新' },
-      { key: 'short', label: '短篇' },
+      { key: 'recommend', label: '推荐', layout: 'list', pagination: 'paged' },
+      { key: 'popular', label: '热门', layout: 'list', pagination: 'paged' },
+      { key: 'latest', label: '最新', layout: 'list', pagination: 'paged' },
+      { key: 'short', label: '短篇', layout: 'list', pagination: 'paged' },
       {
         key: 'categories',
         label: '分类',
+        layout: 'list',
+        pagination: 'paged',
         options: [
           {
             key: 'category',

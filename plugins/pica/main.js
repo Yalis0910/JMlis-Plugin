@@ -93,7 +93,7 @@
     apiVersion: 1,
     key: 'pica',
     name: '哔咔漫画',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'doujin',
@@ -143,10 +143,16 @@
     },
 
     defaultFeed: 'ranking',
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
       {
         key: 'ranking',
         label: '排行榜',
+        layout: 'grid',
+        pagination: 'paged',
         options: [
           {
             key: 'period',
@@ -160,10 +166,12 @@
           },
         ],
       },
-      { key: 'random', label: '随便看看' },
+      { key: 'random', label: '随便看看', layout: 'grid', pagination: 'paged' },
       {
         key: 'category',
         label: '分区',
+        layout: 'grid',
+        pagination: 'paged',
         options: [
           {
             key: 'category',

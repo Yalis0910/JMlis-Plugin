@@ -205,7 +205,7 @@
     apiVersion: 1,
     key: 'storiesonline',
     name: 'StoriesOnline',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'novel',
     category: 'novel',
@@ -228,12 +228,17 @@
     linkPatterns: ['storiesonline\\.net/([sn]/[0-9]+/[a-z0-9-]+)'],
     idPattern: '^[sn]/[0-9]+/[a-z0-9-]+$',
     defaultFeed: 'recommend',
+    layout: 'list',
+    pagination: 'paged',
+    detailLayout: 'standard',
     feeds: [
-      { key: 'recommend', label: '推荐' },
-      { key: 'rank', label: '排行' },
+      { key: 'recommend', label: '推荐', layout: 'list', pagination: 'paged' },
+      { key: 'rank', label: '排行', layout: 'list', pagination: 'paged' },
       {
         key: 'categories',
         label: '分类',
+        layout: 'list',
+        pagination: 'paged',
         options: [
           {
             key: 'category',

@@ -384,7 +384,7 @@
     apiVersion: 1,
     key: 'literotica',
     name: 'Literotica',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'novel',
     category: 'novel',
@@ -398,11 +398,16 @@
     linkPatterns: ['literotica\\.com/s/([a-z0-9-]+)'],
     idPattern: '^[a-z0-9][a-z0-9-]+$',
     defaultFeed: 'rank',
+    layout: 'list',
+    pagination: 'paged',
+    detailLayout: 'standard',
     feeds: [
-      { key: 'rank', label: '排行' },
+      { key: 'rank', label: '排行', layout: 'list', pagination: 'paged' },
       {
         key: 'categories',
         label: '分类',
+        layout: 'list',
+        pagination: 'paged',
         options: [
           {
             key: 'category',

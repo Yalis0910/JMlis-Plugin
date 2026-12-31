@@ -1,6 +1,6 @@
 /**
  * JMlis Social Timeline / Mixed Community Plugin Template (apiVersion: 1)
- * Demonstrates `layout: 'timeline'`, `pagination: 'infinite'`, `detailLayout: 'post'`,
+ * Demonstrates `layout: 'timeline'`, `pagination: 'infinite'`, `detailLayout: 'post'` (or `'article'` with `blocks[]`),
  * inline mixed photo/video `media[]`, `author`, `communitySearch`, `topComment`,
  * `interaction(type: 'like' | 'favorite')`, and cursor-paginated `comments()`.
  */

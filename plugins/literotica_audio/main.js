@@ -334,7 +334,7 @@
     apiVersion: 1,
     key: 'literotica_audio',
     name: 'Literotica Audio',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'asmr',
@@ -347,16 +347,21 @@
     media: { mode: 'native', scope: 'session', origin: HOME },
     browseLayout: 'list',
     defaultFeed: 'rank',
+    layout: 'list',
+    pagination: 'paged',
+    detailLayout: 'standard',
     feeds: [
       {
         key: 'rank',
         label: '排行',
+        layout: 'list',
+        pagination: 'paged',
         options: [
           { key: 'sort', label: '排序', default: 'top-rated', options: RANK_SORT_OPTIONS },
           { key: 'period', label: '时间', default: 'all', options: RANK_PERIOD_OPTIONS },
         ],
       },
-      { key: 'recent', label: '最新' },
+      { key: 'recent', label: '最新', layout: 'list', pagination: 'paged' },
     ],
     searchFilters: SEARCH_FILTERS,
 

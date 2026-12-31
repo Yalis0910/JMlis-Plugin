@@ -163,7 +163,7 @@
     apiVersion: 1,
     key: 'lushstories',
     name: 'Lush Stories',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'novel',
     category: 'novel',
@@ -177,12 +177,17 @@
     linkPatterns: ['lushstories\\.com/stories/([^/?#]+/[^/?#]+)'],
     idPattern: '^[a-z0-9-]+/[a-z0-9-]+$',
     defaultFeed: 'recommend',
+    layout: 'list',
+    pagination: 'paged',
+    detailLayout: 'standard',
     feeds: [
-      { key: 'recommend', label: '推荐' },
-      { key: 'latest', label: '最新' },
+      { key: 'recommend', label: '推荐', layout: 'list', pagination: 'paged' },
+      { key: 'latest', label: '最新', layout: 'list', pagination: 'paged' },
       {
         key: 'categories',
         label: '分类',
+        layout: 'list',
+        pagination: 'paged',
         options: [
           {
             key: 'category',

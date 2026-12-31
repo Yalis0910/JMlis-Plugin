@@ -111,7 +111,7 @@
     apiVersion: 1,
     key: 'popkontv_recording',
     name: 'PopkonTV 录播',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'recording',
@@ -126,7 +126,11 @@
     idPattern: '^[1-9]\\d{0,8}$',
     linkPatterns: ['popkontv\\.com/vod/([1-9]\\d{0,8})(?:[/?#]|$)'],
     defaultFeed: 'recommend',
-    feeds: [{ key: 'recommend', label: '推荐' }],
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
+    feeds: [{ key: 'recommend', label: '推荐', layout: 'grid', pagination: 'paged' }],
 
     async feed(key, req = {}) {
       if (key !== 'recommend') throw Jmlis.error('CONFIG', '未知视频列表');

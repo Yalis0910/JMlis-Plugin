@@ -282,7 +282,7 @@
     apiVersion: 1,
     key: 'rouvideo-drama',
     name: '肉视频短剧',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'aiDrama',
@@ -297,12 +297,18 @@
     network: { mode: 'native', origin: BASE, vpnHint: true },
     media: { mode: 'native', scope: 'session', origin: BASE },
     defaultFeed: 'recommend',
+    layout: 'grid',
+    pagination: 'infinite',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'recommend', label: '推荐' },
-      { key: 'latest', label: '最新' },
+      { key: 'recommend', label: '推荐', layout: 'grid', pagination: 'infinite' },
+      { key: 'latest', label: '最新', layout: 'grid', pagination: 'infinite' },
       {
         key: 'category',
         label: '分类',
+        layout: 'grid',
+        pagination: 'infinite',
         options: [
           {
             key: 'category',

@@ -207,7 +207,7 @@
     apiVersion: 1,
     key: 'drama91',
     name: '91短剧',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'aiDrama',
@@ -235,12 +235,18 @@
       },
     },
     defaultFeed: 'recommend',
+    layout: 'grid',
+    pagination: 'infinite',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'recommend', label: '推荐' },
-      { key: 'ranking', label: '排行榜' },
+      { key: 'recommend', label: '推荐', layout: 'grid', pagination: 'infinite' },
+      { key: 'ranking', label: '排行榜', layout: 'grid', pagination: 'infinite' },
       {
         key: 'category',
         label: '分类',
+        layout: 'grid',
+        pagination: 'infinite',
         options: [
           {
             key: 'category',

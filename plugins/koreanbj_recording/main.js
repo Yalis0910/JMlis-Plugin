@@ -230,7 +230,7 @@
     apiVersion: 1,
     key: 'koreanbj_recording',
     name: 'KoreanBJ.club 录播',
-    version: '1.0.1',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'recording',
@@ -250,9 +250,13 @@
     idPattern: '^[A-Za-z0-9%._~-]{1,220}$',
     linkPatterns: ['koreanbj\\.club/video/([^/?#]+)'],
     defaultFeed: 'popular',
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'popular', label: '热门' },
-      { key: 'latest', label: '最新' },
+      { key: 'popular', label: '热门', layout: 'grid', pagination: 'paged' },
+      { key: 'latest', label: '最新', layout: 'grid', pagination: 'paged' },
     ],
     searchFilters: [
       {

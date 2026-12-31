@@ -368,7 +368,7 @@
     apiVersion: 1,
     key: 'xvideos',
     name: 'XVideos',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'adult',
@@ -382,11 +382,17 @@
     imageHeaders: { Referer: `${BASE}/` },
     linkPatterns: ['xvideos\\.com/(video\\.[a-z0-9]+/[^?#\\s]+)(?:[?#]|$)'],
     defaultFeed: 'ranking',
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'ranking', label: '排行榜' },
+      { key: 'ranking', label: '排行榜', layout: 'grid', pagination: 'paged' },
       {
         key: 'categories',
         label: '标签',
+        layout: 'grid',
+        pagination: 'paged',
         options: [
           {
             key: 'tagGroup',

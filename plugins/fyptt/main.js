@@ -164,7 +164,7 @@
     apiVersion: 1,
     key: 'fyptt',
     name: 'Fyptt',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'shortvideo',
@@ -179,11 +179,17 @@
     idPattern: '^[1-9]\\d{0,11}$',
     linkPatterns: ['fyptt\\.to/([1-9]\\d{0,11})/'],
     defaultFeed: 'latest',
+    layout: 'shortVideo',
+    pagination: 'infinite',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'latest', label: '最新' },
+      { key: 'latest', label: '最新', layout: 'shortVideo', pagination: 'infinite' },
       {
         key: 'categories',
         label: '分类',
+        layout: 'shortVideo',
+        pagination: 'infinite',
         options: [
           {
             key: 'category',

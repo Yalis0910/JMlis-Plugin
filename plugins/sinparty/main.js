@@ -87,7 +87,7 @@
     apiVersion: 1,
     key: 'sinparty',
     name: 'SinParty',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'live',
@@ -101,7 +101,11 @@
     imageHeaders: { Referer: `${BASE}/` },
     idPattern: '^user[0-9a-f]{8,64}$',
     defaultFeed: 'popular',
-    feeds: [{ key: 'popular', label: '热门' }],
+    layout: 'grid',
+    pagination: 'infinite',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
+    feeds: [{ key: 'popular', label: '热门', layout: 'grid', pagination: 'infinite' }],
 
     async feed(key, req = {}) {
       if (key !== 'popular') throw Jmlis.error('CONFIG', '未知直播列表');

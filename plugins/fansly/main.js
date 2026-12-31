@@ -424,7 +424,7 @@
     apiVersion: 1,
     key: 'fansly',
     name: 'Fansly',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'shortvideo',
@@ -451,7 +451,11 @@
       'fansly\\.com/media/([0-9]{15,21})(?:[/?#]|$)',
     ],
     defaultFeed: 'recommend',
-    feeds: [{ key: 'recommend', label: '推荐' }],
+    layout: 'shortVideo',
+    pagination: 'infinite',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
+    feeds: [{ key: 'recommend', label: '推荐', layout: 'shortVideo', pagination: 'infinite' }],
     searchHint: '搜索标签（如 cosplay）',
     searchFilters: [
       {

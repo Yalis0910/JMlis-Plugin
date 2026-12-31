@@ -185,7 +185,7 @@
     apiVersion: 1,
     key: 'thumbzilla',
     name: 'Thumbzilla',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'adult',
@@ -201,11 +201,17 @@
     idPattern: '^\\d{1,15}$',
     defaultFeed: 'popular',
     searchHint: '搜索作品名或标签',
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
-      { key: 'popular', label: '热门' },
+      { key: 'popular', label: '热门', layout: 'grid', pagination: 'paged' },
       {
         key: 'categories',
         label: '分类',
+        layout: 'grid',
+        pagination: 'paged',
         options: [
           { key: 'category', label: '分类', default: '', dynamic: true, options: [] },
         ],

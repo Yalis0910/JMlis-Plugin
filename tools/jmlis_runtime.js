@@ -29,7 +29,7 @@
     masonry: 'masonry'
   };
   var VALID_PAGINATIONS = makeLookup(['paged', 'infinite']);
-  var VALID_DETAIL_LAYOUTS = makeLookup(['standard', 'post', 'gallery']);
+  var VALID_DETAIL_LAYOUTS = makeLookup(['standard', 'post', 'gallery', 'article']);
   var KEY_RE = /^[a-z0-9][a-z0-9_-]{1,31}$/;
   var RESERVED_KEYS = makeLookup([
     'jm', 'local', 'system', 'builtin', 'default',

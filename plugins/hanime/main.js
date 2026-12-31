@@ -552,7 +552,7 @@
     apiVersion: 1,
     key: 'hanime',
     name: 'Hanime.tv',
-    version: '1.0.0',
+    version: '1.1.0',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'anime',
@@ -567,16 +567,22 @@
     linkPatterns: ['hanime\\.tv/videos/hentai/([a-z0-9-]+)'],
     idPattern: '^[a-z0-9-]{1,220}$',
     defaultFeed: 'rank',
+    layout: 'grid',
+    pagination: 'paged',
+    detailLayout: 'standard',
+    browseLayout: 'grid',
     feeds: [
       {
         key: 'rank',
         label: '排行',
+        layout: 'grid',
+        pagination: 'paged',
         options: [
           { key: 'tag', label: '标签', default: '', dynamic: true, options: [] },
           { key: 'brand', label: '作者', default: '', dynamic: true, dependsOn: ['tag'], options: [] },
         ],
       },
-      { key: 'trending', label: '热门' },
+      { key: 'trending', label: '热门', layout: 'grid', pagination: 'paged' },
     ],
     searchFilters: [
       { key: 'tag', label: '标签', default: '', dynamic: true, options: [] },

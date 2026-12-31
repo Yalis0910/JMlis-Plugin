@@ -684,7 +684,7 @@ function validateFallbackHost(host, ctxLabel) {
 function validateRichFields(obj, label, manifest) {
   if (obj.detailLayout !== undefined && obj.detailLayout !== null) {
     const dl = String(obj.detailLayout).trim().toLowerCase();
-    if (!['standard', 'post', 'gallery'].includes(dl)) {
+    if (!['standard', 'post', 'gallery', 'article'].includes(dl)) {
       throw new Error(`[Schema] ${label}.detailLayout invalid "${obj.detailLayout}"`);
     }
   }
@@ -731,6 +731,41 @@ function validateRichFields(obj, label, manifest) {
         const asp = Number(m.aspect);
         if (!Number.isFinite(asp) || asp <= 0.2 || asp >= 5.0) {
           throw new Error(`[Schema] ${label}.media[${i}].aspect out of range (0.2, 5.0): ${m.aspect}`);
+        }
+      }
+    }
+  }
+  if (obj.blocks !== undefined && obj.blocks !== null) {
+    if (!Array.isArray(obj.blocks)) {
+      throw new Error(`[Schema] ${label}.blocks must be an Array`);
+    }
+    for (let i = 0; i < obj.blocks.length; i++) {
+      const b = obj.blocks[i];
+      if (!b || typeof b !== 'object' || Array.isArray(b)) {
+        throw new Error(`[Schema] ${label}.blocks[${i}] must be an object`);
+      }
+      const bType = String(b.type || '').trim().toLowerCase();
+      if (bType !== 'text' && bType !== 'image' && bType !== 'video') {
+        throw new Error(`[Schema] ${label}.blocks[${i}].type invalid "${b.type}"`);
+      }
+      if (b.url) {
+        const norm = normalizeImageUrl(b.url, {
+          fallbackOrigin: manifest.homepage || '',
+          upgradeHttpToHttps: true,
+        });
+        if (norm) assertPublicHttpsUrl(norm, `${label}.blocks[${i}].url`);
+      }
+      if (b.preview) {
+        const norm = normalizeImageUrl(b.preview, {
+          fallbackOrigin: manifest.homepage || '',
+          upgradeHttpToHttps: true,
+        });
+        if (norm) assertPublicHttpsUrl(norm, `${label}.blocks[${i}].preview`);
+      }
+      if (b.aspect !== undefined && b.aspect !== null) {
+        const asp = Number(b.aspect);
+        if (!Number.isFinite(asp) || asp <= 0.2 || asp >= 5.0) {
+          throw new Error(`[Schema] ${label}.blocks[${i}].aspect out of range (0.2, 5.0): ${b.aspect}`);
         }
       }
     }
