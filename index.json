@@ -389,12 +389,13 @@
       "language": "zh",
       "description": "吃瓜图文，支持分类、标签、搜索、视频与评论",
       "file": "plugins/feedmrds/main.js",
-      "sha256": "4d1b8726e5c8649bd95db6b2658d2125e2d776f491b40d6c9e5768418ce2783b",
+      "sha256": "50c5456d4fbfc0aca658751ab2116f36d4785de96cdf9691686418ef6590bf5b",
       "domains": [
         "mrds66.com",
         "mrdsk.com",
-        "be.cekzdpaek.cc",
-        "and.cekzdpaek.cc"
+        "cqfdkkcg.cc",
+        "rgviaktae.cc",
+        "cekzdpaek.cc"
       ],
       "networkMode": "browser",
       "vpnHint": true,
