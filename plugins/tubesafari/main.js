@@ -156,32 +156,102 @@
     return items;
   }
 
+  function qualityRank(q) {
+    const s = String(q == null ? '' : q).toLowerCase();
+    const m = /(\d+)/.exec(s);
+    if (m) return Number(m[1]);
+    if (s === 'hq' || s === 'hd') return 700;
+    if (s === 'sd') return 480;
+    if (s === 'lq') return 240;
+    if (s === 'auto' || s === 'hls') return 1;
+    return 0;
+  }
+
+  function parseVideoFileQuality(format, url) {
+    const text = `${String(format || '')} ${String(url || '')}`;
+    const pMatch = /(?:^|[_/.-])(2160|1440|1080|720|540|480|360|240)p?(?:[_/.-]|\?|$)/i.exec(text);
+    if (pMatch) {
+      const num = Number(pMatch[1]);
+      return { quality: `${num}p`, rank: num, label: `${num}P` };
+    }
+    if (format === '_hq.mp4' || /_hq\.mp4(?:[?#]|$)/i.test(text)) {
+      return { quality: 'hq', rank: 700, label: '高清' };
+    }
+    if (format === '_sd.mp4' || /_sd\.mp4(?:[?#]|$)/i.test(text)) {
+      return { quality: 'sd', rank: 480, label: '标清' };
+    }
+    if (format === '_lq.mp4' || /_lq\.mp4(?:[?#]|$)/i.test(text)) {
+      return { quality: 'lq', rank: 240, label: '流畅' };
+    }
+    return { quality: 'auto', rank: 500, label: 'MP4' };
+  }
+
+  function parsePornhubQuality(raw) {
+    if (Array.isArray(raw)) {
+      let best = 0;
+      for (const v of raw) {
+        const n = parseInt(v, 10);
+        if (Number.isFinite(n) && n > best) best = n;
+      }
+      return best;
+    }
+    const n = parseInt(raw, 10);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+
   async function listing(http, keyword, req, isFeed, category) {
     const r = req && typeof req === 'object' ? req : {};
     const page = Math.max(1, Math.floor(Number(r.page) || 1));
     if (!Number.isSafeInteger(page) || page > 100000) {
       throw Jmlis.error('CONFIG', '视频列表地址无效');
     }
-    const sort = String((r.filters && r.filters.sort) || 'best');
+    const rawSort = (r.options && r.options.sort) || (r.filters && r.filters.sort) || 'best';
+    const sort = String(rawSort);
     if (!VALID_SORTS.includes(sort)) {
       throw Jmlis.error('CONFIG', '筛选参数无效');
     }
     if (page === 1 && !isFeed) {
       const url = category
-        ? `${BASE}/search/${category}`
+        ? `${BASE}/search/${category}${sort !== 'best' ? `?sort=${sort}` : ''}`
         : `${BASE}/search?query=${encodeURIComponent(keyword)}&sort=${sort}`;
       const { doc } = await getPage(http, url);
       const items = parseCards(doc);
-      const hasNext = Boolean(doc.selectFirst('.more_videos')) && items.length > 0;
-      return { items, page, hasNext };
+      const moreEl = doc.selectFirst('.more_videos');
+      let nextCursor = null;
+      if (moreEl && items.length > 0) {
+        const moreHref = moreEl.attr('href');
+        if (moreHref) {
+          const nextU = Jmlis.url.parse(moreHref, BASE);
+          if (nextU && nextU.origin === BASE) nextCursor = nextU.href;
+        }
+        if (!nextCursor && category) {
+          const qInput = doc.selectFirst('input[name="query"]');
+          const actualQuery = (qInput && qInput.attr('value')) ? qInput.attr('value').trim() : keyword;
+          nextCursor = `${BASE}/api?${Jmlis.url.buildQuery({
+            method: 'search',
+            query: actualQuery,
+            sort,
+            page: String(page),
+          })}`;
+        }
+      }
+      return { items, page, hasNext: Boolean(moreEl) && items.length > 0, cursor: nextCursor };
     }
-    const qs = Jmlis.url.buildQuery({
-      method: 'search',
-      query: keyword,
-      sort,
-      page: String(page - 1),
-    });
-    const { body } = await getPage(http, `${BASE}/api?${qs}`);
+    let apiUrl = '';
+    if (r.cursor && typeof r.cursor === 'string') {
+      const cu = Jmlis.url.parse(r.cursor, BASE);
+      if (cu && cu.origin === BASE) apiUrl = cu.href;
+    }
+    if (!apiUrl) {
+      const qs = Jmlis.url.buildQuery({
+        method: 'search',
+        query: keyword,
+        sort,
+        page: String(page - 1),
+      });
+      apiUrl = `${BASE}/api?${qs}`;
+    }
+    const { body } = await getPage(http, apiUrl);
     let data;
     try {
       data = JSON.parse(body);
@@ -192,10 +262,24 @@
       throw Jmlis.error('PARSE', '成人视频详情解析失败');
     }
     const items = parseCards(await Jmlis.html.parse(data.html));
+    const hasNext = Number(data.results_remaining) > 0 && items.length > 0;
+    let nextCursor = null;
+    if (hasNext) {
+      const prevU = Jmlis.url.parse(apiUrl, BASE);
+      const actualQuery = (prevU && prevU.searchParams.has('query')) ? (prevU.searchParams.get('query') || '') : keyword;
+      const actualSort = (prevU && prevU.searchParams.has('sort')) ? (prevU.searchParams.get('sort') || sort) : sort;
+      nextCursor = `${BASE}/api?${Jmlis.url.buildQuery({
+        method: 'search',
+        query: actualQuery,
+        sort: actualSort,
+        page: String(page),
+      })}`;
+    }
     return {
       items,
       page,
-      hasNext: Number(data.results_remaining) > 0 && items.length > 0,
+      hasNext,
+      cursor: nextCursor,
     };
   }
 
@@ -264,7 +348,7 @@
     const out = [];
     const seen = new Set();
     let failure = null;
-    for (const entry of candidates.slice(0, 8)) {
+    for (const entry of candidates.slice(0, 12)) {
       if (seen.has(entry.url)) continue;
       seen.add(entry.url);
       try {
@@ -275,7 +359,7 @@
             {},
             entry,
             media,
-            master ? { quality: 0, label: 'HLS' } : {},
+            master ? { quality: 'auto', label: 'HLS' } : { quality: String(entry.quality || 'auto') },
             { headers }
           ));
         }
@@ -344,15 +428,16 @@
     }
     const candidates = [];
     for (const entry of data.slice(0, 16)) {
-      const url = mediaLink(decodeVideoFile(entry && entry.video_url), base);
-      const format = Array.isArray(entry && entry.format) ? entry.format[0] : (entry && entry.format);
-      if (!url || !['.mp4', '_hq.mp4', '_sd.mp4', '_lq.mp4'].includes(format)) continue;
-      const rank = format === '_hq.mp4' ? 3 : format === '.mp4' ? 2 : 1;
+      const decodedUrl = decodeVideoFile(entry && entry.video_url);
+      const url = mediaLink(decodedUrl, base);
+      const format = String(Array.isArray(entry && entry.format) ? entry.format[0] : (entry && entry.format) || '');
+      if (!url || !/^(?:_(?:\d+p|hq|sd|lq))?\.mp4$/i.test(format)) continue;
+      const meta = parseVideoFileQuality(format.toLowerCase(), decodedUrl);
       candidates.push({
         url,
-        quality: 0,
-        rank,
-        label: format === '_hq.mp4' ? '高清' : format === '.mp4' ? 'MP4' : '标清',
+        quality: meta.quality,
+        rank: meta.rank,
+        label: meta.label,
       });
     }
     candidates.sort((a, b) => b.rank - a.rank);
@@ -457,35 +542,40 @@
     }
     const sources = data && data.xplayerSettings && data.xplayerSettings.sources;
     const out = [];
-    const add = (value, quality) => {
+    const add = (value, quality, hintFormat, hintLabel) => {
       const deciphered = decipherXh(value);
       const url = mediaLink(deciphered);
       if (!url || out.some((x) => x.url === url)) return;
-      const format = /\.m3u8(?:[/?]|$)/.test(deciphered) ? 'hls' : 'mp4';
+      const format = hintFormat || (/\.m3u8(?:[/?]|$)/.test(deciphered) ? 'hls' : 'mp4');
+      const qNum = parseInt(quality, 10) || 0;
+      const qStr = qNum ? `${qNum}p` : 'auto';
       out.push({
         url,
-        quality,
+        quality: qStr,
         format,
-        label: quality ? `${quality}P` : format.toUpperCase(),
+        label: hintLabel || (qNum ? `${qNum}P` : format.toUpperCase()),
       });
     };
+    if (sources && sources.hls) {
+      if (sources.hls.url) add(sources.hls.url, 0, 'hls', 'HLS');
+      for (const codec of ['h264', 'av1']) {
+        const entry = sources.hls[codec];
+        if (!entry || typeof entry !== 'object') continue;
+        const suffix = codec === 'av1' ? ' (AV1)' : '';
+        if (entry.url) add(entry.url, entry.quality || 0, 'hls', `HLS${suffix}`);
+        if (entry.fallback) add(entry.fallback, entry.quality || 0, 'hls', `HLS${suffix}`);
+      }
+    }
     const h264List = sources && sources.standard && Array.isArray(sources.standard.h264)
       ? sources.standard.h264
       : [];
     for (const entry of h264List) {
       if (!entry) continue;
-      const quality = parseInt(entry.quality, 10) || 0;
-      if (entry.url) add(entry.url, quality);
-      if (entry.fallback) add(entry.fallback, quality);
+      const q = parseInt(entry.quality, 10) || 0;
+      if (entry.url) add(entry.url, q, 'mp4', q ? `${q}P` : 'MP4');
+      if (entry.fallback) add(entry.fallback, q, 'mp4', q ? `${q}P` : 'MP4');
     }
-    if (sources && sources.hls && sources.hls.url) {
-      const url = mediaLink(decipherXh(sources.hls.url));
-      if (url && !out.some((x) => x.url === url)) {
-        out.push({ url, quality: 0, format: 'hls', label: 'HLS' });
-      }
-    }
-    const hls = out.filter((x) => x.format === 'hls');
-    return upstreamVariants(http, hls.length ? hls : out, {});
+    return upstreamVariants(http, out, {});
   }
 
   function playerData(html) {
@@ -561,7 +651,7 @@
     apiVersion: 1,
     key: 'tubesafari',
     name: 'TubeSafari',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'adult',
@@ -576,11 +666,6 @@
       'xhamster.com', 'xh.partners', 'xh.video', 'xhsocial.com',
     ],
     network: { mode: 'native', vpnHint: true },
-    media: {
-      mode: 'native',
-      origin: BASE,
-      referrerDomains: ['pornhub.com', 'txxx.me', 'pornl.com'],
-    },
     imageHeaders: { Referer: `${BASE}/` },
     linkPatterns: ['tubesafari\\.com/video\\?(?:[^#\\s]*&)?id=([a-zA-Z0-9_-]+)(?:[&#]|$)'],
     idPattern: '^([a-zA-Z0-9_-]{1,128})$',
@@ -591,7 +676,15 @@
     detailLayout: 'standard',
     browseLayout: 'grid',
     feeds: [
-      { key: 'popular', label: '热门', layout: 'grid', pagination: 'paged' },
+      {
+        key: 'popular',
+        label: '热门',
+        layout: 'grid',
+        pagination: 'paged',
+        options: [
+          { key: 'sort', label: '排序', default: 'best', options: SORT_OPTIONS },
+        ],
+      },
       {
         key: 'categories',
         label: '分类',
@@ -599,6 +692,7 @@
         pagination: 'paged',
         options: [
           { key: 'category', label: '分类', default: '', dynamic: true, options: [] },
+          { key: 'sort', label: '排序', default: 'best', options: SORT_OPTIONS },
         ],
       },
     ],
@@ -652,33 +746,89 @@
       const item = itemCache.get(vid) || {};
       let title = typeof item.title === 'string' && item.title ? item.title : '';
       let cover = typeof item.cover === 'string' && mediaLink(item.cover) ? mediaLink(item.cover) : '';
-      if (!title || !cover) {
-        try {
-          const { doc } = await getPage(this.http, url);
-          if (!title) {
-            const ogTitle = doc.selectFirst('meta[property="og:title"]');
-            const h1 = doc.selectFirst('h1');
-            const titleEl = doc.selectFirst('title');
-            title = (ogTitle ? ogTitle.attr('content') : '') ||
-              (h1 ? h1.text() : '') ||
-              (titleEl ? titleEl.text() : '');
-            title = Jmlis.utils.collapseWhitespace(title);
+      let duration = typeof item.duration === 'string' ? item.duration : '';
+      let description = '';
+      const tags = [];
+      const seenTags = new Set();
+      const authors = [];
+      const seenAuthors = new Set();
+      const addAuthor = (raw) => {
+        const name = Jmlis.utils.collapseWhitespace(String(raw || ''));
+        if (name && !seenAuthors.has(name)) {
+          seenAuthors.add(name);
+          authors.push(name);
+        }
+      };
+      const addTag = (raw) => {
+        const name = Jmlis.utils.collapseWhitespace(String(raw || ''));
+        if (name && !seenTags.has(name)) {
+          seenTags.add(name);
+          tags.push({ name, keyword: name });
+        }
+      };
+
+      let fetchError = null;
+      try {
+        const { doc } = await getPage(this.http, url);
+        if (!title) {
+          const ogTitle = doc.selectFirst('meta[property="og:title"]');
+          const h1 = doc.selectFirst('h1');
+          const titleEl = doc.selectFirst('title');
+          title = Jmlis.utils.collapseWhitespace(
+            (ogTitle ? ogTitle.attr('content') : '') ||
+            (h1 ? h1.text() : '') ||
+            (titleEl ? titleEl.text() : '')
+          );
+        }
+        if (!cover) {
+          const ogImg = doc.selectFirst('meta[property="og:image"]');
+          cover = ogImg ? (mediaLink(ogImg.attr('content')) || '') : '';
+        }
+        if (!duration) {
+          const durEl = doc.selectFirst('.video_length, .duration');
+          if (durEl) duration = Jmlis.utils.collapseWhitespace(durEl.text());
+        }
+        const ogDesc = doc.selectFirst('meta[property="og:description"]') ||
+          doc.selectFirst('meta[name="description"]');
+        const descEl = doc.selectFirst('.video_description, #description');
+        description = Jmlis.utils.collapseWhitespace(
+          (descEl ? descEl.text() : '') || (ogDesc ? ogDesc.attr('content') : '')
+        );
+        for (const a of doc.select('.video_tags a, .tags a, a[href^="/search/"]')) {
+          addTag(a.text());
+        }
+        if (!tags.length) {
+          const kw = doc.selectFirst('meta[name="keywords"]');
+          if (kw) {
+            for (const part of String(kw.attr('content') || '').split(',')) addTag(part);
           }
-          if (!cover) {
-            const ogImg = doc.selectFirst('meta[property="og:image"]');
-            cover = ogImg ? (mediaLink(ogImg.attr('content')) || '') : '';
-          }
-        } catch (_) {}
+        }
+        for (const a of doc.select('.video_author a, .uploader a, .author a, .channel a')) {
+          addAuthor(a.text());
+        }
+        if (!authors.length) {
+          const authorMeta = doc.selectFirst('meta[name="author"]');
+          if (authorMeta) addAuthor(authorMeta.attr('content'));
+        }
+      } catch (e) {
+        fetchError = e;
+      }
+      if (fetchError && !title) {
+        throw fetchError;
+      }
+      if (!title) {
+        throw Jmlis.error('PARSE', '成人视频详情解析失败');
       }
       return {
         id: vid,
         url,
-        title: title || vid,
+        title,
         cover,
         coverAspect: 16 / 9,
-        duration: typeof item.duration === 'string' ? item.duration : '',
-        tags: [],
-        authors: [],
+        description,
+        duration,
+        tags: tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [],
+        authors,
       };
     },
 
@@ -694,7 +844,7 @@
         if (!out.length) {
           throw Jmlis.error('PARSE', '此影片暂无可用播放地址');
         }
-        out.sort((a, b) => b.quality - a.quality);
+        out.sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
         out[0].preferred = true;
         return out;
       }
@@ -713,7 +863,7 @@
         if (!out.length) {
           throw Jmlis.error('PARSE', '此影片暂无可用播放地址');
         }
-        out.sort((a, b) => b.quality - a.quality);
+        out.sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
         out[0].preferred = true;
         return out;
       }
@@ -738,31 +888,71 @@
 
       const out = [];
       if (isXvideos) {
-        for (const [method, label] of [['setVideoUrlHigh', '高清'], ['setVideoUrlLow', '标清']]) {
+        for (const [method, label, format, quality] of [
+          ['setVideoUrlHigh', '高清', 'mp4', 'hd'],
+          ['setVideoUrlLow', '标清', 'mp4', 'sd'],
+          ['setVideoHLS', 'HLS', 'hls', 'auto'],
+        ]) {
           const m = new RegExp(`html5player\\.${method}\\(['"]([^'"\\s]+)['"]\\)`).exec(html);
           const url = m ? mediaLink(m[1].replace(/\\\//g, '/')) : null;
           if (url && !out.some((x) => x.url === url)) {
-            out.push({ url, quality: 0, label, format: 'mp4' });
+            out.push({ url, quality, label, format });
           }
         }
       } else {
         const data = playerData(html);
         const defs = data && Array.isArray(data.mediaDefinitions) ? data.mediaDefinitions : [];
+        const refererHeaders = { Referer: 'https://www.pornhub.com/' };
         for (const entry of defs) {
-          const url = mediaLink(entry && entry.videoUrl);
+          if (!entry || typeof entry !== 'object') continue;
+          const url = mediaLink(entry.videoUrl);
           const parsedUrl = url ? Jmlis.url.parse(url) : null;
-          const quality = Number(entry && entry.quality) || 0;
-          if (!entry || entry.format !== 'hls' || !parsedUrl || !parsedUrl.pathname.endsWith('.m3u8')) continue;
-          if (out.some((x) => x.url === url)) continue;
-          out.push({
-            url,
-            quality,
-            label: quality ? `${quality}P` : 'HLS',
-            format: 'hls',
-            headers: { Referer: 'https://www.pornhub.com/' },
-          });
+          if (!parsedUrl) continue;
+          const qNum = parsePornhubQuality(entry.quality);
+          const qStr = qNum ? `${qNum}p` : 'auto';
+          if (entry.format === 'hls' && parsedUrl.pathname.endsWith('.m3u8')) {
+            if (!out.some((x) => x.url === url)) {
+              out.push({
+                url,
+                quality: qStr,
+                label: qNum ? `${qNum}P` : 'HLS',
+                format: 'hls',
+                headers: refererHeaders,
+              });
+            }
+          } else if (entry.format === 'mp4') {
+            if (parsedUrl.hostname.endsWith('pornhub.com') && parsedUrl.pathname === '/video/get_media') {
+              try {
+                const mediaRes = await this.http.get(url, { headers: refererHeaders, timeout: 20000 });
+                if (isOk(mediaRes)) {
+                  const list = JSON.parse(String(mediaRes.body || ''));
+                  for (const item of Array.isArray(list) ? list : []) {
+                    if (!item || typeof item !== 'object') continue;
+                    const mp4Url = mediaLink(item.videoUrl);
+                    if (!mp4Url || out.some((x) => x.url === mp4Url)) continue;
+                    const itemQ = parsePornhubQuality(item.quality);
+                    out.push({
+                      url: mp4Url,
+                      quality: itemQ ? `${itemQ}p` : 'auto',
+                      label: itemQ ? `${itemQ}P` : 'MP4',
+                      format: 'mp4',
+                      headers: refererHeaders,
+                    });
+                  }
+                }
+              } catch (_) {}
+            } else if (!out.some((x) => x.url === url)) {
+              out.push({
+                url,
+                quality: qStr,
+                label: qNum ? `${qNum}P` : 'MP4',
+                format: 'mp4',
+                headers: refererHeaders,
+              });
+            }
+          }
         }
-        out.sort((a, b) => b.quality - a.quality);
+        out.sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
       }
 
       if (!out.length) {

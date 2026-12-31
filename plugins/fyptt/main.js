@@ -2,9 +2,15 @@
   const BASE = 'https://fyptt.to';
   const SITE_DOMAINS = ['fyptt.to'];
   const ID_RE = /^[1-9]\d{0,11}$/;
-  const CATEGORY_RE = /^\/(?:tiktok-[a-z-]+|instagram-porn|nsfw-tiktok|sexy-tiktok)\/$/;
+  const SAFE_CATEGORY_RE = /^\/[a-z0-9][a-z0-9/_-]{0,80}\/$/i;
+  const EXCLUDED_CATEGORY_RE = /^\/(?:wp-|feed\/|comments\/|page\/\d+\/|author\/|search\/|privacy|terms|contact|about|dmca|2257)/i;
   const EMBED_PATHS = new Set(['/fypttstr.php', '/fypttjwstrhls.php']);
   const MAX_BODY_BYTES = 4 * 1024 * 1024;
+
+  function isValidCategoryPath(pathname) {
+    const p = String(pathname || '');
+    return SAFE_CATEGORY_RE.test(p) && !EXCLUDED_CATEGORY_RE.test(p) && !/\/\d+\/$/.test(p);
+  }
 
   function isPrivateIp(host) {
     const h = String(host || '').toLowerCase();
@@ -43,7 +49,7 @@
     const s = String(raw == null ? '' : raw).trim();
     if (!s) return null;
     const u = Jmlis.url.parse(s, base);
-    if (!u || u.protocol !== 'https:' || u.username || u.password) return null;
+    if (!u || u.protocol !== 'https:' || u.username || u.password || u.port) return null;
     if (isPrivateIp(u.hostname)) return null;
     return u;
   }
@@ -90,6 +96,7 @@
     return {
       doc: await Jmlis.html.parse(body),
       url: finalUrl.href,
+      html: body,
     };
   }
 
@@ -107,21 +114,23 @@
       if (!id || seen.has(id)) continue;
       const titleEl = c.selectFirst('.fl-post-grid-title a');
       const title = Jmlis.utils.collapseWhitespace((titleEl ? titleEl.text() : '') || a.attr('title') || '');
-      const cover = String(img.attr('data-src') || img.attr('src') || '').trim();
-      if (!title || !/^https:\/\//i.test(cover)) continue;
+      const coverUrl = publicHttpsUrl(img.attr('data-src') || img.attr('src') || '', u.href);
+      if (!title || !coverUrl) continue;
       seen.add(id);
       const w = Number(img.attr('width'));
       const h = Number(img.attr('height'));
-      const aspect = (Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0) ? (w / h) : (9 / 16);
+      const aspect = (Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0 && w / h > 0.2 && w / h < 5.0)
+        ? (w / h)
+        : (9 / 16);
       const dateEl = c.selectFirst('.fl-post-grid-date');
       const uploaded = dateEl ? Jmlis.utils.collapseWhitespace(dateEl.text()) : '';
       const entry = {
         id,
         title,
-        cover,
+        cover: coverUrl.href,
         coverAspect: aspect,
         url: u.href,
-        mediaKind: 'video',
+        mediaType: 'video',
       };
       if (uploaded) entry.uploaded = uploaded;
       items.push(entry);
@@ -164,7 +173,7 @@
     apiVersion: 1,
     key: 'fyptt',
     name: 'Fyptt',
-    version: '1.1.0',
+    version: '1.1.2',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'shortvideo',
@@ -175,7 +184,6 @@
     domains: SITE_DOMAINS,
     network: { mode: 'native', vpnHint: true },
     imageHeaders: { Referer: `${BASE}/` },
-    media: { mode: 'native', scope: 'session', origin: BASE },
     idPattern: '^[1-9]\\d{0,11}$',
     linkPatterns: ['fyptt\\.to/([1-9]\\d{0,11})/'],
     defaultFeed: 'latest',
@@ -184,12 +192,13 @@
     detailLayout: 'standard',
     browseLayout: 'grid',
     feeds: [
-      { key: 'latest', label: '最新', layout: 'shortVideo', pagination: 'infinite' },
+      { key: 'latest', label: '最新', layout: 'shortVideo', pagination: 'infinite', detailLayout: 'standard' },
       {
         key: 'categories',
         label: '分类',
         layout: 'shortVideo',
         pagination: 'infinite',
+        detailLayout: 'standard',
         options: [
           {
             key: 'category',
@@ -213,7 +222,7 @@
       for (const a of doc.select('nav a[href], #menu-menu-1 a[href]')) {
         const u = siteUrl(a.attr('href'), BASE);
         const label = Jmlis.utils.collapseWhitespace(a.text());
-        if (!u || !CATEGORY_RE.test(u.pathname) || !label || seen.has(u.pathname)) continue;
+        if (!u || !isValidCategoryPath(u.pathname) || !label || seen.has(u.pathname)) continue;
         seen.add(u.pathname);
         values.push({ value: u.pathname, label });
       }
@@ -224,7 +233,7 @@
     async feed(key, req = {}) {
       if (key === 'categories') {
         const category = String((req.options && req.options.category) || '');
-        if (category && !CATEGORY_RE.test(category)) {
+        if (category && !isValidCategoryPath(category)) {
           throw Jmlis.error('CONFIG', '分类无效');
         }
         return fetchListing(this, req, '', category);
@@ -246,48 +255,100 @@
         (titleEl ? titleEl.text() : '') || (ogTitle ? ogTitle.attr('content') : '')
       );
       const ogImage = doc.selectFirst('meta[property="og:image"]');
-      const cover = ogImage ? String(ogImage.attr('content') || '').trim() : '';
-      if (!title || !cover) throw Jmlis.error('PARSE', '短视频数据解析失败');
-      return {
+      const coverU = ogImage ? publicHttpsUrl(ogImage.attr('content'), url) : null;
+      if (!title || !coverU) throw Jmlis.error('PARSE', '短视频数据解析失败');
+      const ogW = doc.selectFirst('meta[property="og:image:width"]');
+      const ogH = doc.selectFirst('meta[property="og:image:height"]');
+      const featImg = doc.selectFirst('.fl-post-thumb img, .entry-content img');
+      const w = Number((ogW && ogW.attr('content')) || (featImg && featImg.attr('width')) || 0);
+      const h = Number((ogH && ogH.attr('content')) || (featImg && featImg.attr('height')) || 0);
+      const coverAspect = (Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0 && w / h > 0.2 && w / h < 5.0)
+        ? (w / h)
+        : (9 / 16);
+      const dateMeta = doc.selectFirst('meta[property="article:published_time"]');
+      const dateEl = doc.selectFirst('.fl-post-date, time[datetime], .entry-date');
+      const uploaded = Jmlis.utils.collapseWhitespace(
+        (dateMeta ? dateMeta.attr('content') : '') ||
+        (dateEl ? (dateEl.attr('datetime') || dateEl.text()) : '') ||
+        ''
+      );
+      const seenTags = new Set();
+      const tags = [];
+      for (const a of doc.select('a[rel="tag"], .fl-post-meta-terms a, .post-tags a, .entry-tags a')) {
+        const name = Jmlis.utils.collapseWhitespace(a.text());
+        const lower = name.toLowerCase();
+        if (!name || seenTags.has(lower)) continue;
+        seenTags.add(lower);
+        tags.push({ name, keyword: name });
+      }
+      const out = {
         id,
         title,
-        cover,
-        coverAspect: 9 / 16,
+        cover: coverU.href,
+        coverAspect,
         url,
-        tags: [],
+        tags: tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [],
         chapters: null,
         singleChapterId: id,
-        mediaKind: 'video',
+        mediaType: 'video',
       };
+      if (uploaded) out.uploaded = uploaded;
+      return out;
     },
 
     async videos(value) {
-      const { doc } = await fetchDetailDocument(this, value);
+      const { doc, html: detailHtml, url: detailUrl } = await fetchDetailDocument(this, value);
       let embed = '';
+      let fallbackEmbed = '';
       for (const node of doc.select('iframe[src]')) {
-        const u = siteUrl(node.attr('src'), BASE);
-        if (u && EMBED_PATHS.has(u.pathname)) {
+        const u = siteUrl(node.attr('src'), detailUrl);
+        if (!u) continue;
+        if (EMBED_PATHS.has(u.pathname)) {
           embed = u.href;
           break;
         }
+        if (!fallbackEmbed && /(?:\.php$|player|embed|str)/i.test(u.pathname)) {
+          fallbackEmbed = u.href;
+        }
       }
-      if (!embed) throw Jmlis.error('UNSUPPORTED', '此影片暂无可用播放地址');
-      const { doc: player } = await fetchDocument(this, embed);
+      if (!embed) embed = fallbackEmbed;
+
+      const targets = [];
+      if (embed) {
+        try {
+          const loaded = await fetchDocument(this, embed);
+          targets.push({ doc: loaded.doc, html: loaded.html, referer: embed });
+        } catch (_) {}
+      }
+      targets.push({ doc, html: detailHtml, referer: detailUrl });
+
       const videos = [];
       const seen = new Set();
-      for (const s of player.select('video source[src], video-js source[src]')) {
-        const url = mediaUrl(s.attr('src'));
-        if (!url || seen.has(url)) continue;
+      const pushMedia = (raw, referer) => {
+        const url = mediaUrl(String(raw || '').replace(/\\\//g, '/'));
+        if (!url || seen.has(url)) return;
         seen.add(url);
-        const u = Jmlis.url.parse(url, embed);
+        const u = Jmlis.url.parse(url, referer);
         videos.push({
           url,
           quality: '0',
           label: '原画',
           format: u && /\.m3u8$/i.test(u.pathname) ? 'hls' : 'mp4',
-          headers: { Referer: embed },
+          headers: { Referer: referer },
           preferred: videos.length === 0,
         });
+      };
+
+      for (const t of targets) {
+        for (const s of t.doc.select('source[src], video[src]')) {
+          pushMedia(s.attr('src'), t.referer);
+        }
+        const scriptUrlRe = /https?:\\?\/\\?\/[^'"\s<>\\]+?\.(?:m3u8|mp4)(?:\?[^'"\s<>\\]*)?/gi;
+        let m;
+        while ((m = scriptUrlRe.exec(t.html))) {
+          pushMedia(m[0], t.referer);
+        }
+        if (videos.length) break;
       }
       if (!videos.length) throw Jmlis.error('UNSUPPORTED', '此影片暂无可用播放地址');
       return videos;

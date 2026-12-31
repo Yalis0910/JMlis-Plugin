@@ -57,34 +57,14 @@
     return value;
   }
 
-  function identity(title, labels = '') {
-    const t = String(title || '');
-    const match = /^\s*(?:\[[^\]]{1,40}\]\s*|【[^】]{1,40}】\s*)*(FC2[- ]?PPV[- ]?\d{2,12}|\d{0,4}[a-z]{2,12}-\d{2,8}[a-z]?)(?=\s|$)/i.exec(t);
-    const workCode = match ? match[1].replace(/^FC2[- ]?PPV[- ]?/i, 'FC2-PPV-').toUpperCase() : '';
-    const text = (match ? t.slice(0, match.index + match[0].length - match[1].length) : '') + ' ' + labels;
-    const editions = [];
-    if (/无码破解|無碼破解|reducing-mosaic/i.test(text)) editions.push('无码破解');
-    else if (/无码|無碼|uncensored-jav/i.test(text)) editions.push('无码');
-    else if (/有码|有碼|censored-jav/i.test(text)) editions.push('有码');
-    if (/中文字幕|chinese-subtitles/i.test(text)) editions.push('中文字幕');
-    if (/英文字幕|english-subtitles/i.test(text)) editions.push('英文字幕');
-    return { workCode, editions };
-  }
-
-  function parseVariants(doc, id, title) {
-    const code = identity(title).workCode;
-    if (!code) return [];
-    const items = [];
-    const seen = new Set();
-    for (const a of doc.select('a[href]')) {
-      const match = /^https:\/\/supjav\.com\/zh\/([0-9]{1,12})\.html$/.exec(a.attr('href') || '');
-      const name = Jmlis.utils.collapseWhitespace(a.text());
-      const idInfo = identity(name);
-      if (!match || match[1] === id || idInfo.workCode !== code || seen.has(match[1])) continue;
-      seen.add(match[1]);
-      items.push({ id: match[1], title: name, ...idInfo });
-    }
-    return items;
+  function editionBadge(title, labels = '') {
+    const text = String(title || '') + ' ' + String(labels || '');
+    const parts = [];
+    if (/无码破解|無碼破解|reducing-mosaic/i.test(text)) parts.push('无码破解');
+    else if (/无码|無碼|uncensored-jav/i.test(text)) parts.push('无码');
+    if (/中文字幕|chinese-subtitles/i.test(text)) parts.push('中字');
+    else if (/英文字幕|english-subtitles/i.test(text)) parts.push('英字');
+    return parts.join(' ');
   }
 
   async function getPage(ctx, path, params = {}) {
@@ -114,14 +94,16 @@
       const coverUrl = img ? isPublicHttpsUrl(img.attr('data-original') || img.attr('src') || '') : null;
       if (!m || !title || !coverUrl || seen.has(m[1])) continue;
       seen.add(m[1]);
-      items.push({
+      const badge = editionBadge(title);
+      const item = {
         id: m[1],
         title,
         cover: coverUrl.href,
         coverAspect: 320 / 216,
-        mediaKind: 'video',
-        ...identity(title),
-      });
+        mediaType: 'video',
+      };
+      if (badge) item.badge = badge;
+      items.push(item);
     }
     return items;
   }
@@ -264,19 +246,27 @@
 
   async function resolveLine(ctx, name, token) {
     const embed = await resolveEmbed(ctx, token);
-    const m3u8Re = /\.m3u8$/i;
+    const mediaRe = /\.(?:m3u8|mp4)$/i;
     const headers = { Referer: `${RESOLVER_ORIGIN}/` };
+    const toEntry = (u, extraHeaders) => ({
+      url: u.href,
+      line: name,
+      format: /\.mp4$/i.test(u.pathname) ? 'mp4' : 'hls',
+      headers: extraHeaders || headers,
+    });
     if (name === 'VAS') {
+      const vasHeaders = { Referer: embed.href };
       const response = await linePost(ctx, `${embed.origin}/api/stream`, {
         headers: { Referer: embed.href, 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ filecode: embed.pathname.split('/')[2], device: 'android', codecs: [] }),
       });
       let data = null;
       try { data = JSON.parse(response.body); } catch (_) {}
-      const url = isPublicHttpsUrl(data && data.streaming_url, embed.href, m3u8Re);
-      return url ? [url] : [];
+      const url = isPublicHttpsUrl(data && data.streaming_url, embed.href, mediaRe);
+      return url ? [toEntry(url, vasHeaders)] : [];
     }
     let page = await lineGet(ctx, embed.href, { headers });
+    const pageHeaders = { Referer: `${page.url}` };
     if (name === 'VOE') {
       let config = voeConfig(page.body);
       if (!config) {
@@ -291,20 +281,26 @@
         page = await lineGet(ctx, next.href, { headers });
         config = voeConfig(page.body);
       }
-      const url = isPublicHttpsUrl(config && config.source, page.url, m3u8Re);
-      return url ? [url] : [];
+      const url = isPublicHttpsUrl(config && config.source, page.url, mediaRe);
+      if (url) return [toEntry(url, { Referer: page.url })];
+      const mp4Url = isPublicHttpsUrl(config && config.direct_access_url, page.url, mediaRe);
+      return mp4Url ? [toEntry(mp4Url, { Referer: page.url })] : [];
     }
-    const urls = [];
-    const m3u8FindRe = /https:\/\/[^'"\s\\]+?\.m3u8(?:\?[^'"\s\\]*)?/g;
+    const entries = [];
+    const seen = new Set();
+    const mediaFindRe = /https:\/\/[^'"\s\\]+?\.(?:m3u8|mp4)(?:\?[^'"\s\\]*)?/gi;
     for (const payload of packedMedia(page.body)) {
       let m;
-      while ((m = m3u8FindRe.exec(payload)) !== null) {
-        const u = isPublicHttpsUrl(m[0], page.url, m3u8Re);
-        if (u) urls.push(u);
+      while ((m = mediaFindRe.exec(payload)) !== null) {
+        const u = isPublicHttpsUrl(m[0], page.url, mediaRe);
+        if (u && !seen.has(u.href)) {
+          seen.add(u.href);
+          entries.push(toEntry(u, pageHeaders));
+        }
       }
-      m3u8FindRe.lastIndex = 0;
+      mediaFindRe.lastIndex = 0;
     }
-    return urls.slice(0, 4);
+    return entries.slice(0, 4);
   }
 
   const DECLARED_DOMAINS = [
@@ -321,13 +317,70 @@
     return DECLARED_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`));
   }
 
-  async function probePlayable(ctx, url) {
+  function parseMasterVariants(text, masterUrl) {
+    if (!/^\uFEFF?#EXTM3U/.test(text) || !/#EXT-X-STREAM-INF/i.test(text)) return null;
+    const lines = text.replace(/\r/g, '').split('\n');
+    const byQuality = new Map();
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
+      let uri = '';
+      for (let j = i + 1; j < lines.length; j++) {
+        const next = lines[j].trim();
+        if (!next) continue;
+        if (next.startsWith('#')) {
+          if (next.startsWith('#EXT-X-STREAM-INF:')) break;
+          continue;
+        }
+        uri = next;
+        break;
+      }
+      if (!uri) continue;
+      const resolved = isPublicHttpsUrl(uri, masterUrl);
+      if (!resolved) continue;
+      const resMatch = /RESOLUTION=\s*(\d+)\s*x\s*(\d+)/i.exec(line);
+      const bwMatch = /BANDWIDTH=\s*(\d+)/i.exec(line);
+      let qNum = resMatch ? Number(resMatch[2]) : 0;
+      if (!qNum || qNum < 144 || qNum > 4320) {
+        if (bwMatch) {
+          const bw = Number(bwMatch[1]);
+          if (bw >= 4000000) qNum = 1080;
+          else if (bw >= 1800000) qNum = 720;
+          else if (bw >= 900000) qNum = 480;
+          else qNum = 360;
+        } else {
+          continue;
+        }
+      }
+      const bandwidth = bwMatch ? Number(bwMatch[1]) : 0;
+      const prev = byQuality.get(qNum);
+      if (!prev || bandwidth > prev.bandwidth) {
+        byQuality.set(qNum, { quality: qNum, url: resolved.href, bandwidth });
+      }
+    }
+    if (!byQuality.size) return null;
+    return [...byQuality.values()].sort((a, b) => b.quality - a.quality);
+  }
+
+  async function probePlayable(ctx, entry) {
+    const url = entry.url;
+    const reqHeaders = Object.assign({ Referer: `${RESOLVER_ORIGIN}/` }, entry.headers || {});
     const initial = Jmlis.url.parse(url);
     if (!initial || !isInDeclaredDomains(initial.hostname)) {
-      return url;
+      return { ...entry, headers: reqHeaders, variants: null };
+    }
+    if (entry.format === 'mp4') {
+      const res = await ctx.http.get(url, {
+        timeout: 15000,
+        headers: Object.assign({}, reqHeaders, { Range: 'bytes=0-15' }),
+      });
+      if (res.status === 200 || res.status === 206) {
+        return { ...entry, headers: reqHeaders, variants: null };
+      }
+      throw Jmlis.error('HTTP', `SupJav HTTP ${res.status}`, { statusCode: res.status });
     }
     const readPlaylist = async (target) => {
-      const res = await ctx.http.get(target, { timeout: 15000 });
+      const res = await ctx.http.get(target, { timeout: 15000, headers: reqHeaders });
       if (res.status < 200 || res.status >= 300) {
         throw Jmlis.error('HTTP', `SupJav HTTP ${res.status}`, { statusCode: res.status });
       }
@@ -337,12 +390,16 @@
     const firstUri = (text) => text.split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
     let playlist = url;
     let text = await readPlaylist(url);
+    let variants = null;
     if (/#EXT-X-STREAM-INF/.test(text)) {
+      variants = parseMasterVariants(text, playlist);
       const sub = firstUri(text);
       if (!sub) return null;
       const subUrl = Jmlis.url.parse(sub, playlist);
       if (!subUrl) return null;
-      if (!isInDeclaredDomains(subUrl.hostname)) return url;
+      if (!isInDeclaredDomains(subUrl.hostname)) {
+        return { ...entry, headers: reqHeaders, variants };
+      }
       playlist = subUrl.href;
       text = await readPlaylist(playlist);
     }
@@ -350,12 +407,16 @@
     if (!segment) return null;
     const segUrl = Jmlis.url.parse(segment, playlist);
     if (!segUrl) return null;
-    if (!isInDeclaredDomains(segUrl.hostname)) return url;
+    if (!isInDeclaredDomains(segUrl.hostname)) {
+      return { ...entry, headers: reqHeaders, variants };
+    }
     const res = await ctx.http.get(segUrl.href, {
       timeout: 15000,
-      headers: { Range: 'bytes=0-15' },
+      headers: Object.assign({}, reqHeaders, { Range: 'bytes=0-15' }),
     });
-    if (res.status === 200 || res.status === 206) return url;
+    if (res.status === 200 || res.status === 206) {
+      return { ...entry, headers: reqHeaders, variants };
+    }
     throw Jmlis.error('HTTP', `SupJav HTTP ${res.status}`, { statusCode: res.status });
   }
 
@@ -363,7 +424,7 @@
     apiVersion: 1,
     key: 'supjav',
     name: 'SupJav',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'jav',
@@ -372,8 +433,7 @@
     description: 'JAV 视频，支持热门、中文字幕、无码分类、搜索与多线路 HLS 播放（需过盾）',
     homepage: BASE,
     domains: DECLARED_DOMAINS,
-    network: { mode: 'browser', origin: BASE, vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: BASE },
+    network: { mode: 'browser', vpnHint: true },
     imageHeaders: { Referer: `${BASE}/` },
     linkPatterns: ['supjav\\.com/(?:(?:zh|en|ja)/)?([0-9]{1,12})\\.html(?:[?#]|$)'],
     idPattern: '^[0-9]{1,12}$',
@@ -453,39 +513,64 @@
       if (!title) throw Jmlis.error('NOT_FOUND', '影片不存在');
 
       const img = doc.selectFirst('.video-wrap img.img') || doc.selectFirst('img.img');
-      const tags = [];
-      const authors = [];
+      const coverUrl = img ? isPublicHttpsUrl(img.attr('src') || img.attr('data-original') || '') : null;
+      const groupOrder = ['actress', 'maker', 'series', 'genre', 'tag'];
+      const groupLabels = {
+        actress: '女优',
+        maker: '厂商',
+        series: '系列',
+        genre: '类型',
+        tag: '标签',
+      };
+      const buckets = { actress: [], maker: [], series: [], genre: [], tag: [] };
       const seenCats = new Set();
+      const authors = [];
+      let firstActressPath = '';
       for (const a of doc.select('.post-meta .tags a[href], .post-meta .cats a[href]')) {
         const m = /^https:\/\/supjav\.com(\/zh\/(?:category|tag)\/[a-zA-Z0-9_%+-]+(?:\/[a-zA-Z0-9_%+-]+)?\/?)$/.exec(a.attr('href') || '');
         const name = Jmlis.utils.collapseWhitespace(a.text());
         if (!m || !name) continue;
-        if (m[1].includes('/category/cast/')) authors.push(name);
-        if (!seenCats.has(m[1])) {
-          seenCats.add(m[1]);
-          tags.push({ name, keyword: '', filters: { category: m[1] } });
+        const path = m[1];
+        if (seenCats.has(path)) continue;
+        seenCats.add(path);
+        let groupKey = 'genre';
+        if (path.includes('/category/cast/')) {
+          groupKey = 'actress';
+          authors.push(name);
+          if (!firstActressPath) firstActressPath = path;
+        } else if (path.includes('/category/maker/')) {
+          groupKey = 'maker';
+        } else if (path.includes('/category/series/')) {
+          groupKey = 'series';
+        } else if (path.startsWith('/zh/tag/')) {
+          groupKey = 'tag';
         }
+        buckets[groupKey].push({ name, keyword: '', filters: { category: path } });
       }
-      const editionTags = doc.select('.post-meta .cats a[href]').map((a) => a.attr('href') || '').join(' ');
+      const tags = groupOrder
+        .filter((k) => buckets[k].length > 0)
+        .map((k) => ({ namespace: k, label: groupLabels[k], tags: buckets[k] }));
       const parts = doc.select('.cd-server').length;
       const chapters = parts > 1
-        ? Array.from({ length: Math.min(parts, 99) }, (_, i) => ({ id: String(i + 1), title: `CD ${i + 1}` }))
+        ? Array.from({ length: Math.min(parts, 99) }, (_, i) => ({ id: String(i + 1), title: `CD ${i + 1}`, mediaType: 'video' }))
         : null;
-      return {
+      const detail = {
         id,
         title,
-        cover: img ? img.attr('src') : '',
+        cover: coverUrl ? coverUrl.href : '',
         coverAspect: 16 / 9,
         url: `${BASE}/zh/${id}.html`,
         authors,
         chapters,
         singleChapterId: chapters ? undefined : id,
-        mediaKind: 'video',
-        ...identity(title, editionTags),
-        variants: parseVariants(doc, id, title),
-        tags: tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [],
+        mediaType: 'video',
+        tags,
         related: parseCards(doc).filter((i) => i.id !== id),
       };
+      if (firstActressPath) {
+        detail.authorSearch = { filters: { category: firstActressPath } };
+      }
+      return detail;
     },
 
     async related(value, req = {}) {
@@ -521,8 +606,8 @@
       const tasks = names.map(async (name, i) => {
         try {
           const candidates = (await resolveLine(this, name, tokens.get(name))).filter(Boolean);
-          const results = await Promise.all(candidates.map(async (u, j) => {
-            try { return await probePlayable(this, u.href); }
+          const results = await Promise.all(candidates.map(async (entry, j) => {
+            try { return await probePlayable(this, entry); }
             catch (err) { failures[i][j] = err; return null; }
           }));
           found[i] = results.filter(Boolean);
@@ -537,22 +622,61 @@
       } else {
         await allTasks;
       }
-      if (!found.some((urls) => urls.length)) await allTasks;
+      let snapshot = found.map((arr) => arr.slice());
+      if (!snapshot.some((entries) => entries.length)) {
+        await allTasks;
+        snapshot = found.map((arr) => arr.slice());
+      }
 
-      const urls = [...new Set(found.flat())];
-      if (!urls.length) {
-        const failure = failures.flat().find((err) => err && err.code !== 'UNSUPPORTED');
+      const deduped = [];
+      const seenUrls = new Set();
+      for (const entry of snapshot.flat()) {
+        if (!entry || !entry.url || seenUrls.has(entry.url)) continue;
+        seenUrls.add(entry.url);
+        deduped.push(entry);
+      }
+      if (!deduped.length) {
+        const failure = failures.map((arr) => arr.slice()).flat().find((err) => err && err.code !== 'UNSUPPORTED');
         if (failure) throw failure;
         throw Jmlis.error('UNSUPPORTED', '播放线路暂不可用');
       }
-      const quality = Number(this.settings && this.settings.quality) || 1080;
-      return urls.map((url, i) => ({
-        url,
-        quality: String(quality),
-        label: i === 0 ? `${quality}P` : `线路 ${i + 1}`,
-        format: 'hls',
-        preferred: i === 0,
-      }));
+
+      const wanted = Number(this.settings && this.settings.quality) || 1080;
+      const sources = [];
+      for (const entry of deduped) {
+        if (Array.isArray(entry.variants) && entry.variants.length) {
+          const preferredQ = (entry.variants.find((v) => v.quality <= wanted) || entry.variants[entry.variants.length - 1]).quality;
+          for (const v of entry.variants) {
+            sources.push({
+              url: v.url,
+              quality: String(v.quality),
+              label: `${entry.line} ${v.quality}P`,
+              format: 'hls',
+              preferred: v.quality === preferredQ,
+              headers: entry.headers,
+            });
+          }
+        } else {
+          sources.push({
+            url: entry.url,
+            quality: entry.format === 'mp4' ? 'mp4' : 'auto',
+            label: entry.line,
+            format: entry.format || 'hls',
+            preferred: false,
+            headers: entry.headers,
+          });
+        }
+      }
+      if (!sources.some((s) => s.preferred)) {
+        sources[0].preferred = true;
+      } else {
+        let keptPreferred = false;
+        for (const s of sources) {
+          if (s.preferred && !keptPreferred) keptPreferred = true;
+          else s.preferred = false;
+        }
+      }
+      return sources;
     },
 
     async webVideo(workId, chapterId) {

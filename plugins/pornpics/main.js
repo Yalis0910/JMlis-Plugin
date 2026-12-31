@@ -11,6 +11,33 @@
   const feedParams = new Map();
   let categoryCache = null;
 
+  const SEARCH_FILTERS = [
+    {
+      key: 'lang',
+      label: '语言',
+      default: 'en',
+      options: [
+        { value: 'en', label: 'English' },
+        { value: '', label: '全部/默认' },
+        { value: 'zh', label: '中文' },
+        { value: 'ja', label: '日本語' },
+        { value: 'es', label: 'Español' },
+        { value: 'fr', label: 'Français' },
+        { value: 'de', label: 'Deutsch' },
+        { value: 'ru', label: 'Русский' },
+      ],
+    },
+    {
+      key: 'orientation',
+      label: '取向',
+      default: '3',
+      options: [
+        { value: '3', label: '默认' },
+        { value: '', label: '不限' },
+      ],
+    },
+  ];
+
   const NAMED_ENTITIES = {
     amp: '&',
     lt: '<',
@@ -107,6 +134,9 @@
       if (!work || seen.has(work.id)) return;
       const img = a.selectFirst('img');
       const cover = img ? imageUrl(img.attr('data-src') || img.attr('src')) : '';
+      const imgW = Number(img && img.attr('width'));
+      const imgH = Number(img && img.attr('height'));
+      const coverAspect = imgW > 0 && imgH > 0 ? imgW / imgH : undefined;
       const titleEl = container ? container.selectFirst('.title, .thumb-title, .gallery-name') : null;
       const rawTitle = a.attr('title') ||
         (img ? img.attr('alt') : '') ||
@@ -115,7 +145,7 @@
       const title = Jmlis.utils.collapseWhitespace(rawTitle);
       if (!title) return;
       seen.add(work.id);
-      items.push({ id: work.id, title, cover });
+      items.push({ id: work.id, title, cover, coverAspect });
     }
 
     for (const li of doc.select('li')) {
@@ -225,23 +255,55 @@
     return { id, url, ...data };
   }
 
+  function extractJsonArrayAfter(html, prefixRe) {
+    const source = String(html || '');
+    const m = prefixRe.exec(source);
+    if (!m) return '';
+    const start = m.index + m[0].length;
+    if (source[start] !== '[') return '';
+    const maxEnd = Math.min(source.length, start + 65536);
+    let depth = 0;
+    let inStr = false;
+    let quote = '';
+    let escaped = false;
+    for (let i = start; i < maxEnd; i++) {
+      const ch = source[i];
+      if (inStr) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === quote) inStr = false;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        inStr = true;
+        quote = ch;
+      } else if (ch === '[') {
+        depth++;
+      } else if (ch === ']') {
+        depth--;
+        if (depth === 0) return source.slice(start, i + 1);
+      }
+    }
+    return '';
+  }
+
   async function fetchRelatedItems(ctx, html, id) {
-    const confMatch = /\bPP_REL_CONF\s*=\s*(\[[^\]\n]{0,4000}\])/.exec(html);
-    if (!confMatch) return [];
+    const rawJson = extractJsonArrayAfter(html, /\bPP_REL_CONF\s*=\s*/);
+    if (!rawJson) return [];
     let data;
     try {
-      data = JSON.parse(confMatch[1]);
+      data = JSON.parse(rawJson);
     } catch (_) {
       throw Jmlis.error('PARSE', '图集列表解析失败');
     }
-    if (!Array.isArray(data) || data.length > 50) {
+    if (!Array.isArray(data) || data.length > 200) {
       throw Jmlis.error('PARSE', '图集列表解析失败');
     }
     const gidMatch = /-(\d{1,12})$/.exec(id);
     if (!gidMatch) return [];
 
     const res = await ctx.http.post(RELATED_ENDPOINT, {
-      params: { offset: 0, limit: 20 },
+      params: { offset: 0, limit: 30 },
       headers: {
         'Content-Type': 'application/json',
         Referer: BASE + '/',
@@ -267,7 +329,7 @@
     apiVersion: 1,
     key: 'pornpics',
     name: 'PornPics',
-    version: '1.1.0',
+    version: '1.1.2',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'gallery',
@@ -305,6 +367,7 @@
       },
     ],
     searchHint: '搜索模特、标签或图集关键词',
+    searchFilters: SEARCH_FILTERS,
     browseLayout: 'grid',
 
     async filterOptions(req = {}) {
@@ -372,8 +435,14 @@
       const keyword = String((req && req.keyword) || '').trim();
       const page = Math.max(1, Math.floor(Number(req && req.page) || 1));
       if (!keyword) return { items: [], page, hasNext: false };
+      const filters = (req && req.filters) || {};
+      const lang = filters.lang !== undefined ? String(filters.lang).trim() : 'en';
+      const orientation = filters.orientation !== undefined ? String(filters.orientation).trim() : '3';
+      const params = { q: keyword, offset: (page - 1) * 20, limit: 20 };
+      if (lang) params.lang = lang;
+      if (orientation) params.orientation = orientation;
       const data = await this.http.json(BASE + '/search/srch.php', {
-        params: { q: keyword, offset: (page - 1) * 20, limit: 20, lang: 'en' },
+        params,
         timeout: 15000,
       });
       const items = parseApiItems(data);
@@ -408,19 +477,38 @@
       const authors = [];
       for (const a of doc.select('.gallery-info a[href*="/models/"]')) {
         const name = Jmlis.utils.collapseWhitespace(a.text());
-        if (name) authors.push(name);
+        if (name && !authors.includes(name)) authors.push(name);
       }
-      return {
+      const catEl = doc.selectFirst('.gallery-info .channel a, .gallery-info a[href*="/channels/"], .gallery-info .categories a');
+      const category = catEl ? Jmlis.utils.collapseWhitespace(catEl.text()) : 'gallery';
+      const descEl = doc.selectFirst('meta[name="description"]');
+      const description = descEl ? Jmlis.utils.collapseWhitespace(descEl.attr('content') || '') : '';
+      const stats = {};
+      const viewsEl = doc.selectFirst('.gallery-info .views, .info-views');
+      if (viewsEl) {
+        const v = Jmlis.utils.parseCount(viewsEl.text());
+        if (v > 0) stats.views = v;
+      }
+      const likesEl = doc.selectFirst('.gallery-info .likes, .rating-likes, .info-likes');
+      if (likesEl) {
+        const l = Jmlis.utils.parseCount(likesEl.text());
+        if (l > 0) stats.likes = l;
+      }
+      const out = {
         id,
         title,
         url,
         cover: pages[0].url,
         pages: pages.length,
+        category,
+        description,
         tags,
         authors,
-        thumbnails: pages.map((p) => p.url),
-        chapters: [{ id: '_', title, count: pages.length }],
+        authorSearch: authors.length ? { keyword: authors[0] } : null,
+        chapters: [{ id: '_', title }],
       };
+      if (Object.keys(stats).length > 0) out.stats = stats;
+      return out;
     },
 
     async chapter(value, chapterId) {

@@ -1,4 +1,4 @@
-/* rou.video 成人视频源：视频库、分类、搜索与原生 HLS 播放 */
+/* rou.video 成人视频源：视频库、分类、搜索与网页播放 */
 (() => {
   const BASE = 'https://rou.video';
   const MAX_HTML_BYTES = 4 * 1024 * 1024;
@@ -280,20 +280,28 @@
       if (!v || typeof v !== 'object') continue;
       const id = String(v.id || '');
       if (!/^[a-z0-9]{10,40}$/.test(id) || seen.has(id)) continue;
-      if (v.seriesId || v.isEpisode === true) continue;
-      if (Array.isArray(v.tags) && v.tags.some((t) => /AI短劇/.test(String(t || '')))) continue;
       const title = String(v.name || v.nameZh || '').trim();
       const cover = absoluteUrl(v.coverImageUrl || v.cover || '');
       if (!title || !cover) continue;
       seen.add(id);
-      out.push({
+      const item = {
         id,
         title,
         cover,
         coverAspect: 16 / 10,
         duration: formatDuration(v.duration),
         url: `${BASE}/v/${id}`,
-      });
+      };
+      const rawViews = v.viewCount != null ? v.viewCount : v.views;
+      const views = Number(rawViews);
+      if (rawViews != null && rawViews !== '' && Number.isFinite(views) && views >= 0) {
+        item.views = Math.floor(views);
+      }
+      const rawLikes = v.likeCount != null ? v.likeCount : v.likes;
+      if (rawLikes != null && String(rawLikes).trim() !== '') {
+        item.likes = String(rawLikes).trim();
+      }
+      out.push(item);
     }
     return out;
   }
@@ -308,7 +316,7 @@
       const h3 = a.selectFirst('h3');
       if (!img || !h3) continue;
       const title = h3.text() || Jmlis.utils.collapseWhitespace(img.attr('alt'));
-      if (!title || /AI短劇/.test(a.text())) continue;
+      if (!title) continue;
       const cover = absoluteUrl(img.attr('src') || img.attr('data-src') || '');
       if (!cover) continue;
       let duration = '';
@@ -332,22 +340,38 @@
     return out;
   }
 
-  function parseCards(docOrMain, skipDramaSections) {
+  function parseCards(docOrMain) {
     const seen = new Set();
-    if (skipDramaSections) {
-      const sections = docOrMain.select('section');
-      if (sections.length) {
-        const items = [];
-        for (const section of sections) {
-          const h2 = section.selectFirst('h2');
-          if (h2 && h2.text() === 'AI短劇') continue;
-          const part = parseCardsFromNode(section, seen);
-          for (const item of part) items.push(item);
-        }
-        return items;
-      }
-    }
     return parseCardsFromNode(docOrMain, seen);
+  }
+
+  function extractNames(value) {
+    const out = [];
+    const seen = new Set();
+    const push = (item) => {
+      let name = '';
+      if (typeof item === 'string') name = item.trim();
+      else if (item && typeof item === 'object') {
+        name = String(item.name || item.nameZh || item.username || item.title || '').trim();
+      }
+      if (name && !seen.has(name)) {
+        seen.add(name);
+        out.push(name);
+      }
+    };
+    if (Array.isArray(value)) {
+      for (const item of value) push(item);
+    } else if (value != null) {
+      push(value);
+    }
+    return out;
+  }
+
+  function extractNumber(value) {
+    if (value == null || value === '') return undefined;
+    if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined;
+    const n = Jmlis.utils.parseCount(String(value));
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
   }
 
   function pageInfo(doc, page) {
@@ -383,7 +407,7 @@
     apiVersion: 1,
     key: 'rouvideo',
     name: '肉视频',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'adult',
@@ -393,7 +417,6 @@
     homepage: BASE,
     domains: ['rou.video'],
     network: { mode: 'native', vpnHint: true },
-    media: { mode: 'native', origin: BASE },
     imageHeaders: { Referer: `${BASE}/` },
     linkPatterns: ['rou\\.video/v/([a-z0-9]+)(?:[/?#]|$)'],
     idPattern: '^[a-z0-9]{10,40}$',
@@ -459,7 +482,7 @@
       if (!main) {
         throw Jmlis.error('PARSE', '成人视频详情解析失败');
       }
-      const items = parseCards(main, key === 'recommend');
+      const items = parseCards(main);
       if (!items.length) {
         throw Jmlis.error('PARSE', '成人视频详情解析失败');
       }
@@ -478,7 +501,7 @@
       if (!main) {
         throw Jmlis.error('PARSE', '成人视频详情解析失败');
       }
-      return Object.assign(pageInfo(doc, page), { items: parseCards(main, false) });
+      return Object.assign(pageInfo(doc, page), { items: parseCards(main) });
     },
 
     async detail(value) {
@@ -495,7 +518,47 @@
           const tags = Array.from(new Set(
             (Array.isArray(v.tags) ? v.tags : []).map((t) => String(t || '').trim()).filter(Boolean)
           )).map((name) => ({ name, keyword: name }));
-          return {
+          const rawViews = v.viewCount != null ? v.viewCount : v.views;
+          const views = extractNumber(rawViews);
+          const rawLikes = v.likeCount != null ? v.likeCount : v.likes;
+          const likes = rawLikes != null && String(rawLikes).trim() !== ''
+            ? String(rawLikes).trim()
+            : undefined;
+          const stats = {};
+          if (views !== undefined) stats.views = views;
+          if (likes !== undefined) stats.likes = likes;
+          const authors = extractNames([
+            ...(Array.isArray(v.actors) ? v.actors : (v.actors ? [v.actors] : [])),
+            ...(Array.isArray(v.actresses) ? v.actresses : (v.actresses ? [v.actresses] : [])),
+            ...(Array.isArray(v.authors) ? v.authors : (v.authors ? [v.authors] : [])),
+            ...(Array.isArray(v.performers) ? v.performers : (v.performers ? [v.performers] : [])),
+          ]);
+          const uploaderNames = extractNames(v.uploader || v.publisher || v.studio || v.author);
+          const uploader = uploaderNames[0] || '';
+          const finalAuthors = authors.length ? authors : uploaderNames;
+          const rawRelated = loader.relatedVideos || loader.related || loader.recommendedVideos || loader.moreVideos;
+          let related = mapVideos(rawRelated).filter((item) => item.id !== id);
+          if (!related.length) {
+            related = parseCards(doc).filter((item) => item.id !== id);
+          }
+          const rawEpisodes = Array.isArray(loader.episodes)
+            ? loader.episodes
+            : (Array.isArray(loader.seriesVideos)
+              ? loader.seriesVideos
+              : (Array.isArray(v.episodes) ? v.episodes : []));
+          const chapters = [];
+          const seenEp = new Set();
+          for (let idx = 0; idx < rawEpisodes.length; idx++) {
+            const ep = rawEpisodes[idx];
+            if (!ep || typeof ep !== 'object') continue;
+            const epId = String(ep.id || '').trim();
+            if (!/^[a-z0-9]{10,40}$/.test(epId) || seenEp.has(epId)) continue;
+            seenEp.add(epId);
+            const epNum = ep.episodeNumber != null ? ep.episodeNumber : (idx + 1);
+            const epTitle = String(ep.name || ep.nameZh || ep.title || `第${epNum}集`).trim();
+            chapters.push({ id: epId, title: epTitle, mediaType: 'video' });
+          }
+          const detailObj = {
             id,
             title,
             url: `${BASE}/v/${id}`,
@@ -505,7 +568,16 @@
             description: String(v.description || ''),
             uploaded: String(v.createdAt || ''),
             tags: tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [],
+            authors: finalAuthors,
+            uploader,
+            related,
+            chapters: chapters.length > 1 ? chapters : null,
+            singleChapterId: chapters.length > 1 ? null : id,
           };
+          if (views !== undefined) detailObj.views = views;
+          if (likes !== undefined) detailObj.likes = likes;
+          if (Object.keys(stats).length) detailObj.stats = stats;
+          return detailObj;
         }
       }
 
@@ -531,13 +603,16 @@
         description: String(data.description || ''),
         uploaded: String(data.uploadDate || ''),
         tags: tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [],
+        related: parseCards(doc).filter((item) => item.id !== id),
       };
     },
 
-    async webVideo(value) {
-      const id = validId(value);
+    async webVideo(value, episodeId) {
+      const targetId = episodeId && /^[a-z0-9]{10,40}$/.test(String(episodeId).trim())
+        ? String(episodeId).trim()
+        : validId(value);
       return {
-        url: `${BASE}/v/${id}`,
+        url: `${BASE}/v/${targetId}`,
         navigationDomains: ['rou.video'],
       };
     },

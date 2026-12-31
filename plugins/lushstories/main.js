@@ -6,23 +6,13 @@
   const STORY_PATH_RE = /^\/stories\/([^/]+\/[^/]+)$/;
   const CAT_PATH_RE = /^\/stories\/([a-z0-9-]+)$/;
   const CAT_KEY_RE = /^[a-z0-9-]{1,80}$/;
-  const EXCLUDED_SECTIONS = new Set(['audio', 'erotic-poems', 'love-poems']);
-  const EXCLUDED_CATEGORIES = new Set([
-    'create',
-    'audio',
-    'erotic-poems',
-    'love-poems',
-    'recommended',
-    'editors-picks',
-    'famous',
-    'legendary',
-    'competition-winners',
-  ]);
+  const SORT_KEY_RE = /^[a-z0-9_-]{1,40}$/i;
+  const NEXT_RE = /^(?:Next|Next Page|>|›|»)(?:\s*[>›»])?$/i;
   const PLACEHOLDER_RE = /^(?:Lorem ipsum|Sed ut perspiciatis)\b/i;
 
   function idValue(id) {
     const s = String(id == null ? '' : id).trim();
-    if (!ID_RE.test(s) || EXCLUDED_SECTIONS.has(s.split('/')[0])) {
+    if (!ID_RE.test(s)) {
       throw Jmlis.error('NOT_FOUND', '作品编号无效');
     }
     return s;
@@ -87,10 +77,12 @@
         if (!m) continue;
         const id = m[1];
         const section = id.split('/')[0];
-        if (EXCLUDED_SECTIONS.has(section) || seen.has(id)) continue;
+        if (seen.has(id)) continue;
         seen.add(id);
 
-        const authorNode = row.selectFirst('header a[href^="/profile/"]');
+        const authorNode = row.selectFirst(
+          'header a[href^="/profile/"], header a[href*="/profiles/view/"], a[href*="/profiles/view/"], a[href^="/profile/"]',
+        );
         const author = authorNode
           ? (authorNode.attr('aria-label') || authorNode.text()).trim()
           : '';
@@ -122,7 +114,7 @@
           uploaded,
           cover: '',
           language: 'en',
-          mediaKind: 'novel',
+          mediaType: 'novel',
         });
       }
     }
@@ -143,12 +135,14 @@
     }
 
     const doc = await fetchDoc(ctx, targetUrl);
-    const nextLink = doc.select('a[href]').find(
-      (a) =>
-        a.text() === 'Next' &&
-        a.attr('aria-disabled') !== 'true' &&
-        /page=/.test(a.attr('href')),
-    );
+    const nextLink = doc.select('a[href]').find((a) => {
+      if (a.attr('aria-disabled') === 'true') return false;
+      const href = String(a.attr('href') || '');
+      if (!/page=/i.test(href) && !/\/page\/\d+/i.test(href)) return false;
+      const rel = String(a.attr('rel') || '').toLowerCase();
+      const text = Jmlis.utils.collapseWhitespace(a.text());
+      return rel.split(/\s+/).includes('next') || NEXT_RE.test(text);
+    });
     const nextUrl = nextLink ? safe(nextLink.attr('href'), targetUrl).href : null;
 
     return {
@@ -163,7 +157,7 @@
     apiVersion: 1,
     key: 'lushstories',
     name: 'Lush Stories',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'novel',
     category: 'novel',
@@ -196,12 +190,55 @@
             dynamic: true,
             options: [{ value: '', label: '全部' }],
           },
+          {
+            key: 'sort',
+            label: '排序',
+            default: '',
+            dynamic: true,
+            options: [{ value: '', label: '默认' }],
+          },
         ],
       },
     ],
     searchHint: '搜索英文小说或关键词',
+    searchFilters: [
+      {
+        key: 'sort',
+        label: '排序',
+        default: 'relevance',
+        dynamic: true,
+        options: [{ value: 'relevance', label: '相关度' }],
+      },
+    ],
 
     async filterOptions(req = {}) {
+      if (req.filter === 'sort' && ((req.scope === 'feed' && req.feed === 'categories') || req.scope === 'search')) {
+        const isSearch = req.scope === 'search';
+        const options = isSearch
+          ? [{ value: 'relevance', label: '相关度' }]
+          : [{ value: '', label: '默认' }];
+        const seen = new Set(options.map((o) => o.value));
+        try {
+          const doc = await fetchDoc(this, `${HOME}/stories`);
+          for (const opt of doc.select('select[name="sort"] option')) {
+            const val = String(opt.attr('value') || '').trim();
+            const label = Jmlis.utils.collapseWhitespace(opt.text());
+            if (!val || !label || !SORT_KEY_RE.test(val) || seen.has(val)) continue;
+            seen.add(val);
+            options.push({ value: val, label });
+          }
+          for (const a of doc.select('a[href*="sort="]')) {
+            const u = safeOrNull(a.attr('href'), HOME);
+            if (!u || !u.searchParams) continue;
+            const val = String(u.searchParams.get('sort') || '').trim();
+            const label = Jmlis.utils.collapseWhitespace(a.text());
+            if (!val || !label || !SORT_KEY_RE.test(val) || seen.has(val)) continue;
+            seen.add(val);
+            options.push({ value: val, label });
+          }
+        } catch (_) {}
+        return options;
+      }
       if (req.scope !== 'feed' || req.feed !== 'categories' || req.filter !== 'category') {
         return [];
       }
@@ -213,7 +250,7 @@
         if (!u) continue;
         const m = CAT_PATH_RE.exec(u.pathname);
         const label = a.text();
-        if (!m || !label || EXCLUDED_CATEGORIES.has(m[1]) || seen.has(m[1])) continue;
+        if (!m || !label || seen.has(m[1])) continue;
         seen.add(m[1]);
         options.push({ value: m[1], label });
       }
@@ -226,10 +263,15 @@
     async feed(key, req = {}) {
       if (key === 'categories') {
         const category = String((req.options && req.options.category) || '').trim();
-        if (category && (!CAT_KEY_RE.test(category) || EXCLUDED_SECTIONS.has(category))) {
+        const sort = String((req.options && req.options.sort) || '').trim();
+        if (category && !CAT_KEY_RE.test(category)) {
           throw Jmlis.error('CONFIG', '分类无效');
         }
-        return fetchList(this, req, category ? `/stories/${category}` : '/stories');
+        if (sort && !SORT_KEY_RE.test(sort)) {
+          throw Jmlis.error('CONFIG', '排序无效');
+        }
+        const params = sort ? { sort } : undefined;
+        return fetchList(this, req, category ? `/stories/${category}` : '/stories', params);
       }
       if (key !== 'recommend' && key !== 'latest') {
         throw Jmlis.error('CONFIG', '未知列表');
@@ -238,14 +280,19 @@
     },
 
     async search(req = {}) {
-      return fetchList(this, req, '/stories', {
-        keywords: String(req.keyword || ''),
-        sort: 'relevance',
-      });
+      const filters = (req && (req.filters || req.options)) || {};
+      const sort = String(filters.sort || 'relevance').trim();
+      if (sort && !SORT_KEY_RE.test(sort)) {
+        throw Jmlis.error('CONFIG', '排序无效');
+      }
+      const params = { keywords: String(req.keyword || '') };
+      if (sort) params.sort = sort;
+      return fetchList(this, req, '/stories', params);
     },
 
     async detail(value) {
       const id = idValue(value);
+      const section = id.split('/')[0];
       const url = `${HOME}/stories/${id}`;
       const doc = await fetchDoc(this, url);
       const h1 = doc.selectFirst('h1');
@@ -253,22 +300,46 @@
       if (!title) {
         throw Jmlis.error('NOT_FOUND', '小说不存在');
       }
-      const authorEl = doc.selectFirst('a[href*="/profiles/view/"]');
-      const author = authorEl ? authorEl.text() : '';
+      const authorEl = doc.selectFirst(
+        'header a[href^="/profile/"], header a[href*="/profiles/view/"], a[href*="/profiles/view/"], a[href^="/profile/"]',
+      );
+      const author = authorEl
+        ? Jmlis.utils.collapseWhitespace(authorEl.attr('aria-label') || authorEl.text())
+        : '';
       const descEl = doc.selectFirst('meta[name="description"]');
-      return {
+      const categoryEl = doc
+        .select('a[href]')
+        .find((n) => n.attr('href') === `/stories/${section}`);
+      const category = categoryEl ? Jmlis.utils.collapseWhitespace(categoryEl.text()) : '';
+      const tags = [];
+      const tagSeen = new Set();
+      for (const n of doc.select('a[href*="?tag="]')) {
+        const name = Jmlis.utils.collapseWhitespace(n.text());
+        if (!name || tagSeen.has(name.toLowerCase())) continue;
+        tagSeen.add(name.toLowerCase());
+        tags.push(name);
+      }
+      const timeEl = doc.selectFirst('time');
+      const uploaded = timeEl ? (timeEl.attr('datetime') || timeEl.attr('title') || '') : '';
+      const out = {
         id,
         title,
         cover: '',
         url,
         language: 'en',
-        mediaKind: 'novel',
+        mediaType: 'novel',
         authors: author ? [author] : [],
+        category,
+        uploaded,
         chapters: null,
         singleChapterId: id,
         description: descEl ? descEl.attr('content') : '',
-        tags: [],
+        tags,
       };
+      if (author) {
+        out.authorSearch = { keyword: author };
+      }
+      return out;
     },
 
     async textChapter(value, chapterId) {

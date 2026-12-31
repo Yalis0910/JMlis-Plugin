@@ -157,6 +157,61 @@
     return results;
   }
 
+  function qualityRank(q) {
+    const s = String(q == null ? '' : q).toLowerCase();
+    const m = /(\d+)/.exec(s);
+    if (m) return Number(m[1]);
+    if (s === 'auto' || s === 'hls') return 1;
+    return 0;
+  }
+
+  function formatDuration(sec) {
+    const total = Math.floor(Number(sec));
+    if (!Number.isFinite(total) || total <= 0) return '';
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+  }
+
+  function parseIsoDuration(iso) {
+    const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i.exec(String(iso || '').trim());
+    if (!m) return '';
+    const sec = (Number(m[1] || 0) * 3600) + (Number(m[2] || 0) * 60) + Number(m[3] || 0);
+    return formatDuration(sec);
+  }
+
+  function parseJsonLd(html) {
+    const re = /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+    let m;
+    while ((m = re.exec(String(html || ''))) !== null) {
+      try {
+        const obj = JSON.parse(m[1] || '');
+        const list = Array.isArray(obj) ? obj : [obj];
+        for (const item of list) {
+          if (item && (item['@type'] === 'VideoObject' || item.uploadDate || item.duration)) {
+            return item;
+          }
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  function parseQualityNum(raw) {
+    if (Array.isArray(raw)) {
+      let best = 0;
+      for (const v of raw) {
+        const n = parseInt(v, 10);
+        if (Number.isFinite(n) && n > best) best = n;
+      }
+      return best;
+    }
+    const n = parseInt(raw, 10);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+
   async function listing(http, url, req, kind) {
     const r = req && typeof req === 'object' ? req : {};
     const page = Math.max(1, Math.floor(Number(r.page) || 1));
@@ -165,37 +220,40 @@
     }
     const { doc, url: finalUrl } = await getPage(http, pageUrl(r.cursor || url, kind));
     let cursor;
+    let totalPages = page;
     const nextPageText = String(page + 1);
     for (const a of doc.select('a[href]')) {
-      if (a.text() !== nextPageText) continue;
+      const text = Jmlis.utils.collapseWhitespace(a.text());
       try {
         const resolved = Jmlis.url.resolve(finalUrl, a.attr('href'));
         const next = pageUrl(resolved, kind);
         const parsed = Jmlis.url.parse(next);
-        if (parsed && Number(parsed.searchParams.get('page')) === page + 1) {
+        const pNum = parsed ? Number(parsed.searchParams.get('page')) : 0;
+        if (Number.isSafeInteger(pNum) && pNum > totalPages) {
+          totalPages = pNum;
+        }
+        if (!cursor && text === nextPageText && pNum === page + 1) {
           cursor = next;
-          break;
         }
       } catch (_) {}
     }
-    return { items: parseCards(doc), page, hasNext: Boolean(cursor), cursor };
+    return { items: parseCards(doc), page, totalPages, hasNext: Boolean(cursor), cursor };
   }
 
   Jmlis.register({
     apiVersion: 1,
     key: 'thumbzilla',
     name: 'Thumbzilla',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'adult',
     language: 'en',
     color: '#FF9900',
-    description: '成人视频，支持热门、搜索和多清晰度 MP4 播放',
+    description: '成人视频，支持热门、搜索和多清晰度播放',
     homepage: BASE,
     domains: ['thumbzilla.com'],
-    network: { mode: 'native', origin: BASE, vpnHint: true },
-    media: { mode: 'native', origin: BASE },
+    network: { mode: 'native', vpnHint: true },
     imageHeaders: { Referer: `${BASE}/` },
     linkPatterns: ['thumbzilla\\.com/watch/(\\d+)/'],
     idPattern: '^\\d{1,15}$',
@@ -274,7 +332,7 @@
 
     async detail(value) {
       const id = validId(value);
-      const { doc, url } = await getPage(this.http, `${BASE}/watch/${id}/`);
+      const { html, doc, url } = await getPage(this.http, `${BASE}/watch/${id}/`);
       const titleEl = doc.selectFirst('meta[property="og:title"]');
       const coverEl = doc.selectFirst('meta[property="og:image"]');
       const title = titleEl ? Jmlis.utils.collapseWhitespace(titleEl.attr('content')) : '';
@@ -282,22 +340,118 @@
       if (!title) {
         throw Jmlis.error('PARSE', '成人视频详情解析失败');
       }
-      return {
+
+      const ld = parseJsonLd(html);
+      const ogDesc = doc.selectFirst('meta[property="og:description"]') ||
+        doc.selectFirst('meta[name="description"]');
+      const descEl = doc.selectFirst('.video-description, [data-testid="video-description"]');
+      const description = Jmlis.utils.collapseWhitespace(
+        (ld && ld.description ? String(ld.description) : '') ||
+        (descEl ? descEl.text() : '') ||
+        (ogDesc ? ogDesc.attr('content') : '')
+      );
+
+      let duration = '';
+      if (ld && ld.duration) duration = parseIsoDuration(ld.duration);
+      if (!duration) {
+        const durMeta = doc.selectFirst('meta[property="video:duration"]');
+        const durEl = doc.selectFirst('.video-duration');
+        duration = (durMeta ? formatDuration(durMeta.attr('content')) : '') ||
+          (durEl ? Jmlis.utils.collapseWhitespace(durEl.text()) : '');
+      }
+
+      let views;
+      if (ld && ld.interactionStatistic) {
+        const list = Array.isArray(ld.interactionStatistic)
+          ? ld.interactionStatistic
+          : [ld.interactionStatistic];
+        for (const st of list) {
+          if (st && /WatchAction|View/i.test(String(st.interactionType || '')) && st.userInteractionCount != null) {
+            const n = Number(st.userInteractionCount);
+            if (Number.isFinite(n) && n >= 0) {
+              views = Math.floor(n);
+              break;
+            }
+          }
+        }
+      }
+      if (views === undefined) {
+        const viewsEl = doc.selectFirst('.views, .video-views, [data-testid*="view"]');
+        if (viewsEl) {
+          const parsed = Jmlis.utils.parseCount(viewsEl.text());
+          if (Number.isFinite(parsed) && parsed >= 0) views = parsed;
+        }
+      }
+
+      const likesEl = doc.selectFirst('.rating, .likes, .thumbs-up, [data-testid*="like"]');
+      const likesText = likesEl ? Jmlis.utils.collapseWhitespace(likesEl.text()) : '';
+      const likes = likesText ? likesText : undefined;
+
+      const tags = [];
+      const seenTags = new Set();
+      const addTag = (raw) => {
+        const name = Jmlis.utils.collapseWhitespace(String(raw || ''));
+        if (name && name.length <= 64 && !seenTags.has(name)) {
+          seenTags.add(name);
+          tags.push({ name, keyword: name });
+        }
+      };
+      for (const a of doc.select('.tags a, .video-tags a, .categories a[href^="/category/"], a[href^="/tags/"]')) {
+        addTag(a.text());
+      }
+      if (!tags.length) {
+        const kwMeta = doc.selectFirst('meta[name="keywords"]');
+        if (kwMeta) {
+          for (const part of String(kwMeta.attr('content') || '').split(',')) addTag(part);
+        }
+      }
+
+      const authors = [];
+      const seenAuthors = new Set();
+      const scope = doc.selectFirst('main, .video-info, .watch-container') || doc;
+      for (const el of scope.select('.author-title-text, .uploader a, .author a')) {
+        const name = Jmlis.utils.collapseWhitespace(el.text());
+        if (name && name.length <= 80 && !seenAuthors.has(name)) {
+          seenAuthors.add(name);
+          authors.push(name);
+        }
+      }
+      if (!authors.length && ld && ld.author) {
+        const aName = typeof ld.author === 'string' ? ld.author : (ld.author.name || '');
+        if (String(aName).trim()) authors.push(String(aName).trim());
+      }
+
+      const stats = {};
+      if (views !== undefined) stats.views = views;
+      if (likes !== undefined) stats.likes = likes;
+      const detailObj = {
         id,
         title,
         cover: publicHttpsUrl(cover),
         coverAspect: 16 / 9,
         url,
-        tags: [],
-        authors: [],
+        description,
+        duration,
+        tags: tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [],
+        authors,
+        uploader: authors[0] || '',
+        chapters: null,
+        singleChapterId: id,
         related: parseCards(doc).filter((item) => item.id !== id),
       };
+      if (views !== undefined) detailObj.views = views;
+      if (likes !== undefined) detailObj.likes = likes;
+      if (Object.keys(stats).length) detailObj.stats = stats;
+      return detailObj;
     },
 
     async videos(value) {
       const id = validId(value);
       const { html, url: referer } = await getPage(this.http, `${BASE}/watch/${id}/`);
       let endpoint = '';
+      const out = [];
+      const seenUrls = new Set();
+      const seenMp4Q = new Set();
       const blocks = extractJsonArraysAfterKey(html, /mediaDefinitions?"?\s*:\s*/g);
       for (const block of blocks) {
         let entries;
@@ -308,57 +462,71 @@
         }
         if (!Array.isArray(entries)) continue;
         for (const entry of entries) {
-          if (!entry || entry.format !== 'mp4') continue;
-          const u = siteUrl(entry.videoUrl);
-          if (u && u.pathname === '/media/mp4/' && u.searchParams.has('s')) {
-            endpoint = u.href;
-            break;
+          if (!entry || typeof entry !== 'object') continue;
+          if (entry.format === 'mp4' && !endpoint) {
+            const u = siteUrl(entry.videoUrl);
+            if (u && u.pathname === '/media/mp4/' && u.searchParams.has('s')) {
+              endpoint = u.href;
+            }
+          } else if (entry.format === 'hls') {
+            const url = publicHttpsUrl(entry.videoUrl);
+            if (!url || seenUrls.has(url)) continue;
+            const qNum = parseQualityNum(entry.quality);
+            seenUrls.add(url);
+            out.push({
+              quality: qNum ? `${qNum}p` : 'auto',
+              label: qNum ? `${qNum}P (HLS)` : 'HLS',
+              url,
+              format: 'hls',
+              headers: { Referer: referer },
+            });
           }
         }
-        if (endpoint) break;
       }
-      if (!endpoint) {
-        throw Jmlis.error('UNSUPPORTED', '此影片没有可用的 MP4 清晰度');
+
+      if (endpoint) {
+        try {
+          const res = await this.http.get(endpoint, {
+            headers: { Referer: referer },
+            timeout: 30000,
+          });
+          if (isOk(res)) {
+            const body = String(res.body || '');
+            if (siteUrl(res.url || endpoint) && body.length <= MAX_JSON_BYTES) {
+              const entries = JSON.parse(body);
+              if (Array.isArray(entries)) {
+                for (const entry of entries) {
+                  if (!entry || (entry.format !== 'mp4' && entry.format !== 'hls')) continue;
+                  const url = publicHttpsUrl(entry.videoUrl);
+                  if (!url || seenUrls.has(url)) continue;
+                  const qNum = parseQualityNum(entry.quality);
+                  if (entry.format === 'mp4' && qNum > 0 && seenMp4Q.has(qNum)) continue;
+                  if (entry.format === 'mp4' && qNum > 0) seenMp4Q.add(qNum);
+                  seenUrls.add(url);
+                  out.push({
+                    quality: qNum ? `${qNum}p` : 'auto',
+                    label: qNum
+                      ? (entry.format === 'hls' ? `${qNum}P (HLS)` : `${qNum}P`)
+                      : (entry.format === 'hls' ? 'HLS' : 'MP4'),
+                    url,
+                    format: entry.format,
+                    headers: { Referer: referer },
+                  });
+                }
+              }
+            }
+          }
+        } catch (_) {}
       }
-      const res = await this.http.get(endpoint, {
-        headers: { Referer: referer },
-        timeout: 30000,
+
+      out.sort((a, b) => {
+        const diff = qualityRank(b.quality) - qualityRank(a.quality);
+        if (diff !== 0) return diff;
+        if (a.format === b.format) return 0;
+        return a.format === 'mp4' ? -1 : 1;
       });
-      if (!isOk(res)) {
-        throw Jmlis.error('HTTP', '成人视频请求失败', { statusCode: res.status });
-      }
-      const body = String(res.body || '');
-      if (!siteUrl(res.url || endpoint) || body.length > MAX_JSON_BYTES) {
-        throw Jmlis.error('PARSE', '成人视频详情解析失败');
-      }
-      let entries;
-      try {
-        entries = JSON.parse(body);
-      } catch (_) {
-        throw Jmlis.error('PARSE', '成人视频详情解析失败');
-      }
-      if (!Array.isArray(entries)) {
-        throw Jmlis.error('PARSE', '成人视频详情解析失败');
-      }
-      const out = [];
-      const seen = new Set();
-      for (const entry of entries) {
-        if (!entry || entry.format !== 'mp4') continue;
-        const url = publicHttpsUrl(entry.videoUrl);
-        const quality = Number(entry.quality);
-        if (!url || !Number.isInteger(quality) || quality < 1 || quality > 4320 || seen.has(quality)) continue;
-        seen.add(quality);
-        out.push({
-          quality,
-          label: `${quality}P`,
-          url,
-          format: 'mp4',
-          headers: { Referer: referer },
-        });
-      }
-      out.sort((a, b) => b.quality - a.quality);
       if (!out.length) {
-        throw Jmlis.error('UNSUPPORTED', '此影片没有可用的 MP4 清晰度');
+        throw Jmlis.error('UNSUPPORTED', '此影片没有可用的播放地址');
       }
       out[0].preferred = true;
       return out;

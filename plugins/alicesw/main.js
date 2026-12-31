@@ -330,14 +330,13 @@
       authors: author ? [author] : [],
       cover: coverUrl(item.cover_url || item.book_cover_url),
       subtitle: category,
-      description: description.length > 200 ? description.slice(0, 200) + '…' : description,
+      description,
       category,
       tags,
       language: 'zh',
-      mediaKind: 'novel',
+      mediaType: 'novel',
       uploaded: String(item.last_chapter_at || item.updated_at || item.added_at || ''),
       views: Number(item.view_count) || 0,
-      favorites: Number(item.favorite_count) || 0,
     };
   }
 
@@ -346,13 +345,12 @@
     if (!Array.isArray(list)) throw Jmlis.error('PARSE', '列表数据无效');
     const items = list.map(normalizeBook).filter(Boolean);
     const totalPages = Number(data && (data.total_pages != null ? data.total_pages : data.totalPages));
-    const total = Number(data && data.total);
     const out = {
       items,
       page,
       hasNext: Number.isFinite(totalPages) && totalPages > 0 ? page < totalPages : false,
     };
-    if (Number.isFinite(total) && total >= 0) out.total = total;
+    if (Number.isFinite(totalPages) && totalPages > 0) out.totalPages = totalPages;
     return out;
   }
 
@@ -718,7 +716,7 @@
     apiVersion: 1,
     key: 'alicesw',
     name: '爱丽丝书屋',
-    version: '1.2.0',
+    version: '1.2.1',
     minAppVersion: '3.0.0',
     type: 'novel',
     category: 'novel',
@@ -739,13 +737,14 @@
     imageHeaders: { Referer: BASE + '/' },
     account: {
       type: 'cookies',
-      title: '站点账号（可选，登录后可读免登录范围外的章节）',
-      required: false,
       loginUrl: BASE + '/login',
       cookieUrl: BASE + '/',
       requiredCookies: [],
     },
-    linkPatterns: ['alicesw\\.com/books/(\\d+)'],
+    linkPatterns: [
+      'alicesw\\.com/books/(\\d+)',
+      'alicesw\\.com/read/(\\d+)',
+    ],
     idPattern: '^(\\d{1,12})$',
     defaultFeed: 'hot',
     layout: 'list',
@@ -772,6 +771,19 @@
             dynamic: true,
             options: [{ value: '', label: '全部' }],
           },
+          {
+            key: 'sort',
+            label: '排序',
+            default: 'hot',
+            options: [
+              { value: 'hot', label: '热门' },
+              { value: 'latest', label: '最近更新' },
+              { value: 'newest', label: '最新上架' },
+              { value: 'favorites', label: '收藏榜' },
+              { value: 'words', label: '字数榜' },
+              { value: 'views', label: '阅读榜' },
+            ],
+          },
         ],
       },
     ],
@@ -790,7 +802,7 @@
           { value: 'newest', label: '最新上架' },
         ],
       },
-      { key: 'category', label: '分类', default: '', options: CATEGORY_OPTIONS },
+      { key: 'category', label: '分类', default: '', dynamic: true, options: CATEGORY_OPTIONS },
       {
         key: 'status',
         label: '状态',
@@ -824,7 +836,7 @@
     ],
 
     async filterOptions(req = {}) {
-      if (req.scope !== 'feed' || req.feed !== 'categories' || req.filter !== 'category') {
+      if (String((req && req.filter) || '') !== 'category') {
         return [];
       }
       const result = await request(this, 'get', '/categories');
@@ -850,7 +862,8 @@
       let sortBy = FEED_SORTS[feedKey];
       let categoryId = '';
       if (feedKey === 'categories') {
-        sortBy = FEED_SORTS.hot;
+        const sortOpt = scalar(req && req.options && req.options.sort).trim();
+        sortBy = FEED_SORTS[sortOpt] || FEED_SORTS.hot;
         categoryId = normalizeCategory(req && req.options && req.options.category);
       }
       if (!sortBy) throw Jmlis.error('CONFIG', '未知列表');
@@ -997,12 +1010,14 @@
         id: String(book.book_no != null ? book.book_no : bookNo),
         title: collapse(book.title) || bookNo,
         authors: author ? [author] : [],
+        authorSearch: author ? { keyword: author } : null,
         cover: coverUrl(book.cover_url),
         url: BASE + '/books/' + bookNo,
         language: 'zh',
-        mediaKind: 'novel',
+        mediaType: 'novel',
         description,
         category,
+        uploaded: String(book.last_chapter_at || book.updated_at || book.added_at || ''),
         tags: tags.length ? [{
           namespace: 'tag',
           label: '标签',
@@ -1017,7 +1032,10 @@
         chapters,
         singleChapterId: null,
         views: Number(book.view_count) || 0,
-        favorites: Number(book.favorite_count) || 0,
+        stats: {
+          views: Number(book.view_count) || 0,
+          bookmarks: Number(book.favorite_count) || 0,
+        },
         isFavorited,
         favoriteFolderId,
       };

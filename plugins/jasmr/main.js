@@ -7,7 +7,13 @@
   const ALLOWED_DATES = ['alltime', 'week', 'month', 'year'];
   const ALLOWED_SORTS = ['relevanceDescending', 'dateDescending', 'viewsDescending', 'likesDescending'];
   const ALLOWED_AGES = ['general', 'r15', 'r18'];
-  const ALLOWED_EXTS = ['mp3', 'm4a', 'wav', 'flac', 'mp4', 'm3u8'];
+  const ALLOWED_TYPES = ['video', 'audio'];
+  const ALLOWED_EXTS = ['mp3', 'm4a', 'wav', 'flac', 'ogg', 'aac', 'mp4', 'm3u8'];
+
+  const TYPE_OPTIONS = [
+    { value: 'video', label: '视频' },
+    { value: 'audio', label: '音频' },
+  ];
 
   const AGE_OPTIONS = [
     { value: 'all', label: '全部' },
@@ -49,6 +55,7 @@
 
   function buildFilters(defaultSort) {
     return [
+      { key: 'type', label: '类型', default: 'video', options: TYPE_OPTIONS },
       { key: 'age', label: '分级', default: 'all', options: AGE_OPTIONS },
       { key: 'date', label: '发布时间', default: 'alltime', options: DATE_OPTIONS },
       { key: 'sort', label: '排序', default: defaultSort, options: SORT_OPTIONS },
@@ -69,10 +76,38 @@
   function publicUrl(raw) {
     if (typeof raw !== 'string' || !raw) return '';
     const u = Jmlis.url.parse(raw, BASE);
-    if (!u || u.protocol !== 'https:' || u.username || u.password || u.port || u.hash) return '';
+    if (!u || u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443') || u.hash) {
+      return '';
+    }
     const host = String(u.hostname || '').toLowerCase();
-    if (host !== 'jasmr.net' && !host.endsWith('.jasmr.net')) return '';
+    if (
+      !host ||
+      !host.includes('.') ||
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host.endsWith('.home.arpa') ||
+      /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) ||
+      host.includes(':')
+    ) {
+      return '';
+    }
     return u.href;
+  }
+
+  function formatDuration(raw) {
+    const s = String(raw == null ? '' : raw).trim();
+    if (!s) return '';
+    if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(s)) return s;
+    const total = Math.floor(Number(s));
+    if (!Number.isFinite(total) || total <= 0) return '';
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const sec = total % 60;
+    const ss = String(sec).padStart(2, '0');
+    if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${ss}`;
+    return `${m}:${ss}`;
   }
 
   function getTitle(value) {
@@ -127,7 +162,7 @@
       title,
       cover,
       coverAspect: 1,
-      duration: String((value && value.duration) || ''),
+      duration: formatDuration(value && value.duration),
     };
     if (language) item.language = language;
     return item;
@@ -136,6 +171,7 @@
   async function listing(ctx, req, defaultSort, keyword) {
     const page = Math.max(1, Math.floor(Number(req && req.page) || 1));
     const selected = (req && (req.filters || req.options)) || {};
+    const type = String(selected.type || 'video').trim().toLowerCase();
     const ages = normalizeAges(selected.age);
     const date = String(selected.date || 'alltime');
     const sort = String(selected.sort || defaultSort);
@@ -148,6 +184,7 @@
     const tracks = tracksRaw === true || String(tracksRaw || '').trim().toLowerCase() === 'true';
 
     if (
+      !ALLOWED_TYPES.includes(type) ||
       ages.some((age) => !ALLOWED_AGES.includes(age)) ||
       !ALLOWED_DATES.includes(date) ||
       !ALLOWED_SORTS.includes(sort) ||
@@ -160,7 +197,7 @@
       throw Jmlis.error('CONFIG', '筛选参数无效');
     }
     if (!ages.length) {
-      return { items: [], page, hasNext: false };
+      return { items: [], page, totalPages: 1, hasNext: false };
     }
 
     const params = {
@@ -169,7 +206,7 @@
       r18: ages.includes('r18'),
       r15: ages.includes('r15'),
       all: ages.includes('general'),
-      type: 'video',
+      type,
       date,
       min,
       max,
@@ -188,6 +225,7 @@
       items: data.results.map(mapItem),
       page,
       total: totalCount,
+      totalPages: Math.max(1, Math.ceil(totalCount / PAGE_SIZE)),
       hasNext: page * PAGE_SIZE < totalCount,
     };
   }
@@ -205,7 +243,7 @@
     apiVersion: 1,
     key: 'jasmr',
     name: 'JASMR',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'asmr',
@@ -214,8 +252,12 @@
     description: '日语同人音声与视频，外挂字幕暂不可用',
     homepage: BASE,
     domains: ['jasmr.net'],
-    network: { mode: 'native', origin: BASE, vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: BASE },
+    network: { mode: 'native', vpnHint: true },
+    account: {
+      type: 'cookies',
+      loginUrl: BASE,
+      cookieUrl: BASE,
+    },
     imageHeaders: { Referer: `${BASE}/` },
     defaultFeed: 'popular',
     layout: 'grid',
@@ -247,6 +289,7 @@
 
     async filterOptions(req) {
       const filter = req && req.filter;
+      if (filter === 'type') return TYPE_OPTIONS;
       if (filter === 'age') return AGE_OPTIONS;
       if (filter === 'date') return DATE_OPTIONS;
       if (filter === 'sort') return SORT_OPTIONS;
@@ -261,7 +304,7 @@
       const item = mapItem(value);
       const circle = value.circle && typeof value.circle === 'object' ? value.circle : {};
       const authors = [circle.kana || circle.romaji].filter(Boolean);
-      return {
+      const out = {
         id: item.id,
         title: item.title,
         cover: item.cover,
@@ -270,9 +313,40 @@
         url: `${BASE}/watch/${item.id}`,
         authors,
         description: getTitle(value.description),
+        locked: value.earlyAccessLocked === true,
         chapters: null,
         singleChapterId: '_',
       };
+      if (item.language) out.language = item.language;
+      if (authors.length) out.authorSearch = { keyword: authors[0] };
+      const uploaded = value.releaseDate || value.publishedAt || value.uploadDate || value.date || value.createdAt;
+      if (typeof uploaded === 'string' && uploaded.trim()) {
+        out.uploaded = uploaded.trim();
+        out.publishedAt = uploaded.trim();
+      }
+      const stats = {};
+      const viewsRaw = value.views ?? value.viewCount ?? value.plays;
+      if (viewsRaw !== undefined && viewsRaw !== null && Number.isFinite(Number(viewsRaw))) {
+        const views = Number(viewsRaw);
+        if (views >= 0) {
+          out.views = views;
+          stats.views = views;
+        }
+      }
+      const likesRaw = value.likes ?? value.likeCount ?? value.upvotes;
+      if (likesRaw !== undefined && likesRaw !== null && String(likesRaw).trim() !== '') {
+        out.likes = String(likesRaw);
+        const likesNum = Number(likesRaw);
+        if (Number.isFinite(likesNum) && likesNum >= 0) stats.likes = likesNum;
+      }
+      if (Object.keys(stats).length) out.stats = stats;
+      if (Array.isArray(value.tags) && value.tags.length) {
+        const tags = value.tags
+          .map((t) => (typeof t === 'string' ? t : getTitle(t && (t.name || t))))
+          .filter(Boolean);
+        if (tags.length) out.tags = tags;
+      }
+      return out;
     },
 
     async videos(workId) {
@@ -290,6 +364,7 @@
       }
       return [
         {
+          quality: '原画',
           url,
           format: ext === 'm3u8' ? 'hls' : ext,
           label: '原画',
@@ -297,6 +372,35 @@
           headers: { Referer: `${BASE}/` },
         },
       ];
+    },
+
+    async checkAccount() {
+      try {
+        const raw = await this.cookies.get(`${BASE}/`);
+        const names = raw && typeof raw === 'object'
+          ? Object.keys(raw)
+          : String(raw || '').split(';').map((p) => p.split('=')[0].trim()).filter(Boolean);
+        const loggedIn = names.some((n) => /(?:next-auth|session|auth|token|jwt|user|login|sid)/i.test(n));
+        return { loggedIn };
+      } catch (_) {
+        return { loggedIn: false };
+      }
+    },
+
+    async logout() {
+      try {
+        const raw = await this.cookies.get(`${BASE}/`);
+        const names = raw && typeof raw === 'object'
+          ? Object.keys(raw)
+          : String(raw || '').split(';').map((p) => p.split('=')[0].trim()).filter(Boolean);
+        for (const name of names) {
+          try { await this.cookies.remove(`${BASE}/`, name); } catch (_) {}
+        }
+      } catch (_) {}
+      try {
+        await this.cookies.clear();
+      } catch (_) {}
+      return { ok: true };
     },
   });
 })();

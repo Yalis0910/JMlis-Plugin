@@ -81,11 +81,25 @@
     return page;
   }
 
+  function formatDate(value) {
+    if (value == null || value === '') return '';
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      const ms = value < 1e12 ? value * 1000 : value;
+      try {
+        const iso = new Date(ms).toISOString();
+        return iso.slice(0, 10);
+      } catch (_) {
+        return '';
+      }
+    }
+    return String(value).trim();
+  }
+
   function parseItems(rows) {
     const items = [];
     const seen = new Set();
     for (const row of rows) {
-      if (!row || row.videoType !== 'video') continue;
+      if (!row || typeof row !== 'object') continue;
       const id = itemId(row.pageURL);
       const title = typeof row.title === 'string' ? row.title.trim() : '';
       if (!id || !title || seen.has(id)) continue;
@@ -251,14 +265,14 @@
     if (!Number.isSafeInteger(current) || current !== page || !Number.isSafeInteger(last) || last < page) {
       throw Jmlis.error('PARSE', '成人视频详情解析失败');
     }
-    return { items: parseItems(rows), page, hasNext };
+    return { items: parseItems(rows), page, totalPages: last, hasNext };
   }
 
   Jmlis.register({
     apiVersion: 1,
     key: 'xhamster',
     name: 'xHamster',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'adult',
@@ -268,7 +282,6 @@
     homepage: BASE,
     domains: [DOMAIN],
     network: { mode: 'native', vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: ORIGIN },
     imageHeaders: { Referer: `${BASE}/` },
     linkPatterns: [`\\b(?:[a-z0-9-]+\\.)*xhamster\\.com/videos/(${XHAMSTER_VIDEO_ID})(?:/)?(?:[?#]|$)`],
     idPattern: ID_RE.source,
@@ -311,38 +324,86 @@
       const title = typeof info.title === 'string' ? info.title.trim() : String(video.title || '').trim();
       if (!title) throw Jmlis.error('PARSE', '成人视频详情解析失败');
 
-      const tags = [];
-      const seenTags = new Set();
+      const categoryTags = [];
+      const actorTags = [];
+      const generalTags = [];
+      const seenCat = new Set();
+      const seenActor = new Set();
+      const seenTag = new Set();
       const tagRows = data.videoTagsComponent && data.videoTagsComponent.tags;
       for (const tag of Array.isArray(tagRows) ? tagRows : []) {
         const name = tag && typeof tag.name === 'string' ? tag.name.trim() : '';
-        if ((!tag || (!tag.isTag && !tag.isCategory)) || !name || seenTags.has(name)) continue;
-        seenTags.add(name);
-        tags.push({ name, keyword: name });
+        if (!tag || !name) continue;
+        if (tag.isCategory) {
+          if (!seenCat.has(name)) {
+            seenCat.add(name);
+            categoryTags.push({ name, keyword: name });
+          }
+        } else if (tag.isPornstar || tag.isStar || tag.isModel) {
+          if (!seenActor.has(name)) {
+            seenActor.add(name);
+            actorTags.push({ name, keyword: name });
+          }
+        } else if (tag.isTag) {
+          if (!seenTag.has(name)) {
+            seenTag.add(name);
+            generalTags.push({ name, keyword: name });
+          }
+        }
       }
-      const author = video.author && typeof video.author.name === 'string' ? video.author.name.trim() : '';
+      const tagGroups = [];
+      if (categoryTags.length) tagGroups.push({ namespace: 'category', label: '分类', tags: categoryTags });
+      if (actorTags.length) tagGroups.push({ namespace: 'actor', label: '演员', tags: actorTags });
+      if (generalTags.length) tagGroups.push({ namespace: 'tag', label: '标签', tags: generalTags });
+
+      const authorObj = video.author && typeof video.author === 'object' ? video.author : null;
+      const authorName = authorObj && typeof authorObj.name === 'string' ? authorObj.name.trim() : '';
+      const authorAvatar = authorObj ? safeHttps(authorObj.avatar || authorObj.thumbURL || authorObj.icon || '', BASE) : '';
+      const views = Number.isFinite(info.views) ? info.views : (Number.isFinite(video.views) ? video.views : undefined);
+      const rawLikes = info.likes != null
+        ? info.likes
+        : (video.rating && video.rating.likes != null ? video.rating.likes : video.likes);
+      const likes = rawLikes != null && String(rawLikes).trim() !== '' ? String(rawLikes).trim() : undefined;
+      const rawComments = video.commentsCount != null ? video.commentsCount : info.commentsCount;
+      const commentsCount = Number.isFinite(Number(rawComments)) && Number(rawComments) >= 0 ? Number(rawComments) : undefined;
+      const uploaded = formatDate(info.created || video.created || video.publishedAt || video.uploadDate);
+      const stats = {};
+      if (views !== undefined) stats.views = views;
+      if (likes !== undefined) stats.likes = likes;
+      if (commentsCount !== undefined) stats.comments = commentsCount;
+
       const relatedRows = data.relatedVideosComponent &&
         data.relatedVideosComponent.videoTabInitialData &&
         data.relatedVideosComponent.videoTabInitialData.videoListProps &&
         data.relatedVideosComponent.videoTabInitialData.videoListProps.videoThumbProps;
       const related = Array.isArray(relatedRows) ? parseItems(relatedRows).filter((item) => item.id !== id) : [];
 
-      return {
+      const detailObj = {
         id,
         title,
         cover: safeHttps(info.thumbUrl || video.thumbURL, BASE),
         coverAspect: 16 / 9,
         url,
         duration: formatDuration(info.duration || video.duration),
-        views: Number.isFinite(info.views) ? info.views : undefined,
-        authors: author ? [author] : [],
-        uploader: author,
+        uploaded,
+        authors: authorName ? [authorName] : [],
+        uploader: authorName,
         description: typeof video.description === 'string' ? video.description : '',
-        tags: tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [],
+        tags: tagGroups,
         chapters: null,
         singleChapterId: id,
         related,
       };
+      if (views !== undefined) detailObj.views = views;
+      if (likes !== undefined) detailObj.likes = likes;
+      if (Object.keys(stats).length) detailObj.stats = stats;
+      if (authorName) {
+        detailObj.authorSearch = { keyword: authorName };
+        const profile = { name: authorName, search: { keyword: authorName } };
+        if (authorAvatar) profile.avatar = authorAvatar;
+        detailObj.author = profile;
+      }
+      return detailObj;
     },
 
     async videos(value) {
@@ -357,7 +418,7 @@
       const sources = data.xplayerSettings && data.xplayerSettings.sources;
       const result = [];
       const seen = new Set();
-      const add = (raw, quality, format, preferred = false) => {
+      const add = (raw, quality, label, format, preferred = false) => {
         const url = mediaUrl(raw);
         if (!url || seen.has(url)) return;
         const parsed = Jmlis.url.parse(url, BASE);
@@ -365,20 +426,40 @@
         seen.add(url);
         result.push({
           url,
-          quality,
-          label: quality ? `${quality}P` : '原画',
+          quality: String(quality || 'auto'),
+          label,
           format,
           preferred,
           headers: { Referer: referer },
         });
       };
 
-      for (const codec of ['h264', 'av1']) {
-        const hls = sources && sources.hls && sources.hls[codec];
-        if (!hls || typeof hls !== 'object') continue;
-        add(hls.url, 1080, 'hls', true);
-        add(hls.fallback, 1080, 'hls', false);
-        if (result.length) break;
+      if (sources && sources.hls && typeof sources.hls === 'object') {
+        if (sources.hls.url) add(sources.hls.url, 'auto', 'HLS', 'hls', true);
+        for (const codec of ['h264', 'av1']) {
+          const hls = sources.hls[codec];
+          if (!hls || typeof hls !== 'object') continue;
+          const suffix = codec === 'av1' ? ' (AV1)' : '';
+          add(hls.url, 'auto', `HLS${suffix}`, 'hls', codec === 'h264' && !result.some((x) => x.preferred));
+          add(hls.fallback, 'auto', `HLS${suffix} 备用`, 'hls', false);
+        }
+      }
+
+      const standard = sources && sources.standard && Array.isArray(sources.standard.h264)
+        ? sources.standard.h264
+        : [];
+      const mp4Items = [];
+      for (const row of standard) {
+        if (!row || typeof row !== 'object') continue;
+        const qNum = parseInt(row.quality, 10) || 0;
+        const qStr = qNum ? `${qNum}p` : 'auto';
+        const qLabel = qNum ? `${qNum}P` : 'MP4';
+        if (row.url) mp4Items.push({ raw: row.url, quality: qStr, label: qLabel, rank: qNum });
+        if (row.fallback) mp4Items.push({ raw: row.fallback, quality: qStr, label: `${qLabel} 备用`, rank: qNum });
+      }
+      mp4Items.sort((a, b) => b.rank - a.rank);
+      for (const m of mp4Items) {
+        add(m.raw, m.quality, m.label, 'mp4', false);
       }
 
       if (!result.length) {
@@ -387,8 +468,7 @@
           /^[A-Za-z0-9_-]{80,4096}$/.test(val) &&
           !/^[0-9a-f]+$/i.test(val);
         const hlsUrl = sources && sources.hls && sources.hls.h264 && sources.hls.h264.url;
-        const standard = sources && sources.standard && sources.standard.h264;
-        if (isEncoded(hlsUrl) && Array.isArray(standard) && standard.some((row) => isEncoded(row && row.url))) {
+        if (isEncoded(hlsUrl) && standard.some((row) => isEncoded(row && row.url))) {
           throw Jmlis.error('UNSUPPORTED', '媒体格式不支持');
         }
         throw Jmlis.error('PARSE', '媒体数据无效');
@@ -398,7 +478,10 @@
     },
 
     async webVideo(value) {
-      return { url: `${BASE}/videos/${validId(value)}` };
+      return {
+        url: `${BASE}/videos/${validId(value)}`,
+        navigationDomains: [DOMAIN],
+      };
     },
   });
 })();

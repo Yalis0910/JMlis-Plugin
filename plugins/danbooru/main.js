@@ -29,7 +29,12 @@
     ],
   };
 
-  const READABLE_EXTS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif']);
+  const READABLE_EXTS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'mp4', 'webm']);
+  const VIDEO_EXTS = new Set(['mp4', 'webm']);
+
+  function isVideoPost(post) {
+    return Boolean(post && VIDEO_EXTS.has(String(post.file_ext || '').toLowerCase()));
+  }
 
   function danImage(value) {
     if (typeof value !== 'string' || !value.trim()) return '';
@@ -44,10 +49,6 @@
     )
       ? u.href
       : '';
-  }
-
-  function ratingOf(rating) {
-    return ({ g: 'safe', s: 'sensitive', q: 'r18', e: 'r18' })[rating] || 'unknown';
   }
 
   function pageOf(value) {
@@ -99,6 +100,7 @@
       ['artist', '画师', 'tag_string_artist'],
       ['copyright', '作品', 'tag_string_copyright'],
       ['character', '角色', 'tag_string_character'],
+      ['meta', '元数据', 'tag_string_meta'],
       ['general', '标签', 'tag_string_general'],
     ];
     const out = [
@@ -119,36 +121,42 @@
   }
 
   function postItem(post) {
-    if (!post || !post.id) throw Jmlis.error('PARSE', 'Danbooru 返回无效数据');
-    const cover = danImage(post.preview_file_url || post.large_file_url || post.file_url);
-    const fullImg = danImage(post.large_file_url || post.file_url) || cover;
-    if (!cover) throw Jmlis.error('PARSE', 'Danbooru 返回无效数据');
+    if (!post || !post.id) return null;
+    const isVideo = isVideoPost(post);
+    const cover = danImage(post.preview_file_url || post.large_file_url || (!isVideo ? post.file_url : ''));
+    const fullImg = danImage(isVideo ? post.file_url : (post.large_file_url || post.file_url)) || cover;
+    if (!cover) return null;
     const characters = String(post.tag_string_character || '').split(/\s+/).filter(Boolean);
     const copyright = String(post.tag_string_copyright || '').split(/\s+/).filter(Boolean);
     const title = characters.concat(copyright).map((name) => name.replace(/_/g, ' ')).join('、') || ('Danbooru ' + post.id);
     const rawAspect = post.image_width && post.image_height ? Number(post.image_width) / Number(post.image_height) : null;
     const clampedAspect = rawAspect && Number.isFinite(rawAspect) && rawAspect > 0.2 && rawAspect < 5.0 ? rawAspect : null;
     const artists = String(post.tag_string_artist || '').split(/\s+/).filter(Boolean);
+    const authorSearch = artists.length ? { keyword: artists[0] } : undefined;
     const favCount = Number(post.fav_count) || 0;
+    const stats = { likes: favCount > 0 ? favCount : undefined };
+    if (Number.isFinite(post.score)) stats.score = post.score;
+    if (Number.isFinite(post.up_score)) stats.up_score = post.up_score;
+    if (Number.isFinite(post.down_score)) stats.down_score = post.down_score;
     return {
       id: idOf(post.id),
       title,
+      mediaType: isVideo ? 'video' : 'comic',
       cover,
       url: DAN_API + '/posts/' + post.id,
       subtitle: 'rating:' + post.rating,
       detailLayout: 'gallery',
-      likes: favCount,
-      stats: { likes: favCount > 0 ? favCount : undefined },
-      contentRating: ratingOf(post.rating),
-      coverRating: ratingOf(post.rating),
+      likes: String(favCount),
+      stats,
       coverAspect: clampedAspect,
       authors: artists,
-      author: artists.length ? { name: artists[0].replace(/_/g, ' '), search: { keyword: artists[0] } } : undefined,
+      author: artists.length ? { name: artists[0].replace(/_/g, ' '), search: authorSearch } : undefined,
+      authorSearch,
       uploaded: post.created_at || '',
       publishedAt: post.created_at || undefined,
-      media: [{ type: 'image', url: fullImg, preview: cover, aspect: clampedAspect || undefined }],
+      media: [{ type: isVideo ? 'video' : 'image', url: fullImg, preview: cover, aspect: clampedAspect || undefined }],
       tags: tagsFrom(post),
-      pages: 1,
+      pages: isVideo ? undefined : 1,
     };
   }
 
@@ -166,13 +174,14 @@
     apiVersion: 1,
     key: 'danbooru',
     name: 'Danbooru',
-    version: '1.1.0',
-    minAppVersion: '3.0.0',
-    type: 'comic',
+    version: '1.1.1',
+    minAppVersion: '3.1.1',
+    type: 'mixed',
+    mediaTypes: ['comic', 'video'],
     category: 'illustration',
     language: 'multi',
     color: '#3B73AF',
-    description: '二次元图片图集，保留站内安全、擦边与 R18 分级',
+    description: '二次元图片与短视频图集，支持站内分级与可选 API Key 认证',
     homepage: DAN_API,
     domains: ['donmai.us'],
     network: {
@@ -186,6 +195,23 @@
     imageHeaders: {
       'User-Agent': DAN_UA,
     },
+    settings: [
+      {
+        key: 'username',
+        type: 'text',
+        label: '用户名（可选）',
+        description: '与 API Key 配合使用，可解除匿名搜索 2 个标签限制',
+        default: '',
+      },
+      {
+        key: 'api_key',
+        type: 'text',
+        label: 'API Key（可选）',
+        description: '在 Danbooru 账号设置页生成的 API Key',
+        default: '',
+        secret: true,
+      },
+    ],
     linkPatterns: ['danbooru\\.donmai\\.us/posts/(\\d+)'],
     idPattern: '^(\\d{1,12})$',
     defaultFeed: 'popular',
@@ -201,12 +227,26 @@
     searchHint: '支持原站标签及 rating:g/s/q/e；匿名搜索最多两个普通标签，标签内空格请用下划线',
     searchFilters: [ratingOption, sortOption],
 
+    async _headers() {
+      const headers = { ...DAN_HEADERS };
+      const username = String((this.settings && this.settings.username) || '').trim();
+      const apiKey = String((this.settings && this.settings.api_key) || '').trim();
+      if (username && apiKey) {
+        try {
+          const encoded = await Jmlis.crypto.base64Encode(username + ':' + apiKey);
+          headers.Authorization = 'Basic ' + encoded;
+        } catch (_) {}
+      }
+      return headers;
+    },
+
     async listing(path, params, page, alternate, cursor) {
       const p = pageOf(page);
+      const headers = await this._headers();
       const load = async (tags) => {
         const res = await this.http.get(DAN_API + path, {
           params: { ...params, tags, page: p, limit: 20 },
-          headers: DAN_HEADERS,
+          headers,
         });
         if (!res || typeof res.status !== 'number') {
           throw Jmlis.error('NETWORK', 'Empty HTTP response');
@@ -256,11 +296,12 @@
       const items = [];
       for (const post of data) {
         if (!post || !Number.isSafeInteger(post.id) || !['g', 's', 'q', 'e'].includes(post.rating)) {
-          throw Jmlis.error('PARSE', 'Danbooru 返回无效数据');
+          continue;
         }
         if (!readable(post)) continue;
-        if (!danImage(post.file_url)) throw Jmlis.error('PARSE', 'Danbooru 返回无效数据');
-        items.push(postItem(post));
+        if (!danImage(post.file_url)) continue;
+        const item = postItem(post);
+        if (item) items.push(item);
       }
 
       const out = { items, page: p, hasNext: data.length >= 20 };
@@ -302,7 +343,7 @@
       const match = /^(.*\s)?(-?)([^\s:]+)$/.exec(String(keyword || ''));
       if (!match) return [];
       const rows = await this.http.json(DAN_API + '/tags.json', {
-        headers: DAN_HEADERS,
+        headers: await this._headers(),
         params: {
           'search[name_matches]': match[3] + '*',
           'search[order]': 'count',
@@ -322,11 +363,11 @@
 
     async post(value) {
       const id = idOf(value);
-      const post = await this.http.json(DAN_API + '/posts/' + id + '.json', { headers: DAN_HEADERS });
+      const post = await this.http.json(DAN_API + '/posts/' + id + '.json', { headers: await this._headers() });
       if (!post || String(post.id) !== id || !['g', 's', 'q', 'e'].includes(post.rating)) {
         throw Jmlis.error('PARSE', 'Danbooru 返回无效数据');
       }
-      if (!readable(post)) throw Jmlis.error('NOT_FOUND', 'Danbooru 帖子没有可用原图');
+      if (!readable(post)) throw Jmlis.error('NOT_FOUND', 'Danbooru 帖子没有可用媒体');
       if (!danImage(post.file_url)) throw Jmlis.error('PARSE', 'Danbooru 返回无效数据');
       return post;
     },
@@ -334,9 +375,12 @@
     async detail(id) {
       const post = await this.post(id);
       const item = postItem(post);
+      if (!item) throw Jmlis.error('NOT_FOUND', 'Danbooru 帖子没有可用媒体');
+      const isVideo = isVideoPost(post);
       return {
         ...item,
-        chapters: null,
+        mediaType: isVideo ? 'video' : 'comic',
+        chapters: [{ id: '_', title: isVideo ? '视频' : '原图', mediaType: isVideo ? 'video' : 'comic' }],
         singleChapterId: '_',
         description: [
           'rating:' + post.rating,
@@ -352,6 +396,11 @@
         throw Jmlis.error('NOT_FOUND', '内容不存在或已被删除');
       }
       const post = await this.post(id);
+      if (isVideoPost(post)) {
+        const preview = danImage(post.preview_file_url || post.large_file_url);
+        if (!preview) throw Jmlis.error('UNSUPPORTED', '该作品为视频，请使用播放器观看');
+        return { pages: [{ url: preview }] };
+      }
       const url = danImage(post.file_url);
       if (!url) throw Jmlis.error('PARSE', 'Danbooru 帖子没有可用原图');
       return {
@@ -365,12 +414,29 @@
       };
     },
 
+    async videos(id) {
+      const post = await this.post(id);
+      if (!isVideoPost(post)) return [];
+      const url = danImage(post.file_url || post.large_file_url);
+      if (!url) return [];
+      return [
+        {
+          quality: '原画',
+          label: '原画',
+          url,
+          format: post.file_ext === 'webm' ? 'webm' : 'mp4',
+          preferred: true,
+          headers: { 'User-Agent': DAN_UA },
+        },
+      ];
+    },
+
     async comments(value, req = {}) {
       const id = idOf(value);
       const page = pageOf(req.page);
       if (req.parentId) return { items: [], page, hasNext: false };
       const rows = await this.http.json(DAN_API + '/comments.json', {
-        headers: DAN_HEADERS,
+        headers: await this._headers(),
         params: {
           group_by: 'comment',
           'search[post_id]': id,

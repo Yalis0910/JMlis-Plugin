@@ -3,11 +3,13 @@
   const MAX_BODY_BYTES = 4 * 1024 * 1024;
   const CACHE_TTL_MS = 10 * 60 * 1000;
   const PAGE_SIZE = 48;
-  const MAX_COLLECTION_DEPTH = 3;
-  const MAX_COLLECTION_CHAPTERS = 80;
+  const MAX_COLLECTION_DEPTH = 6;
+  const MAX_COLLECTION_CHAPTERS = 300;
+  const ALLOWED_AUDIO_EXTS = ['mp3', 'm4a', 'wav', 'flac', 'ogg', 'aac'];
   const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,180}$/;
   const TAG_RE = /^[a-z0-9][a-z0-9_-]{0,180}$/;
   const ID_RE = /^([cat]):([a-z0-9][a-z0-9-]{0,180})(?:\/t\/([a-z0-9][a-z0-9-]{0,180}))?$/;
+  const LINK_ID_RE = /^(clip|collection)\/([a-z0-9][a-z0-9-]{0,180})$/;
 
   const REGION_OPTIONS = [
     { value: 'zh', label: '中文' },
@@ -58,11 +60,28 @@
   }
 
   function parseId(value) {
-    const match = ID_RE.exec(String(value || ''));
+    const raw = String(value || '').trim();
+    const linkMatch = LINK_ID_RE.exec(raw);
+    if (linkMatch) {
+      return { kind: linkMatch[1] === 'collection' ? 'col' : 'c', slug: linkMatch[2], track: '' };
+    }
+    const match = ID_RE.exec(raw);
     if (!match || (match[3] && match[1] !== 'a')) {
       throw Jmlis.error('NOT_FOUND', '内容不存在或已被删除');
     }
     return { kind: match[1], slug: match[2], track: match[3] || '' };
+  }
+
+  function formatDuration(raw) {
+    if (typeof raw === 'string' && raw.includes(':')) return raw.trim();
+    const total = Math.floor(Number(raw));
+    if (!Number.isFinite(total) || total <= 0) return '';
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const ss = String(s).padStart(2, '0');
+    if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${ss}`;
+    return `${m}:${ss}`;
   }
 
   function safeUrl(raw) {
@@ -155,9 +174,35 @@
       coverAspect: kind === 'clip' ? 16 / 9 : 1,
       authors: [creator.displayName || creator.name].filter(Boolean),
     };
+    const altTitles = [];
+    const seenTitle = new Set([entry.title.trim().toLowerCase()]);
+    for (const raw of [entry.title_en, entry.title_ja, entry.title_ko]) {
+      if (typeof raw !== 'string') continue;
+      const t = raw.trim();
+      if (!t || seenTitle.has(t.toLowerCase())) continue;
+      seenTitle.add(t.toLowerCase());
+      altTitles.push(t);
+    }
+    if (altTitles.length) item.subtitle = altTitles.join(' / ');
     if (language) item.language = language;
-    const dur = Number(entry.duration || entry.totalDuration);
-    if (dur > 0) item.duration = String(entry.duration || entry.totalDuration);
+    const formattedDur = formatDuration(entry.duration || entry.totalDuration);
+    if (formattedDur) item.duration = formattedDur;
+    if (entry.playCount != null) {
+      const views = Number(entry.playCount);
+      if (Number.isFinite(views) && views >= 0) {
+        item.views = views;
+        item.stats = { views };
+      }
+    }
+    if (typeof entry.publishedAt === 'string' && entry.publishedAt.trim()) {
+      const published = entry.publishedAt.trim();
+      item.publishedAt = published;
+      item.uploaded = published;
+    }
+    if (Array.isArray(entry.tags) && entry.tags.length) {
+      const validTags = entry.tags.filter((t) => typeof t === 'string' && TAG_RE.test(t));
+      if (validTags.length) item.tags = validTags;
+    }
     return item;
   }
 
@@ -236,6 +281,7 @@
       items: slice.map((row) => mapItem(row.value, row.kind, creators)),
       page,
       total: filtered.length,
+      totalPages: Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)),
       hasNext: page * PAGE_SIZE < filtered.length,
     };
   }
@@ -246,6 +292,10 @@
     let entry;
     if (id.kind === 'c') {
       entry = clips.find((row) => row.slug === id.slug);
+    } else if (id.kind === 'col') {
+      entry =
+        clips.find((row) => row.kind === 'collection' && (row.collectionSlug === id.slug || row.slug === id.slug)) ||
+        clips.find((row) => row.slug === id.slug);
     } else if (id.kind === 'a') {
       entry = audio.albums.find((row) => row.slug === id.slug);
     } else {
@@ -254,7 +304,51 @@
     if (!entry || entry.status !== 'published') {
       throw Jmlis.error('NOT_FOUND', '内容不存在或已被删除');
     }
-    return { id, entry, audio, creators };
+    return { id, entry, audio, clips, creators };
+  }
+
+  function buildRelated(entry, kind, audio, clips, creators) {
+    const entryTags = new Set(Array.isArray(entry.tags) ? entry.tags : []);
+    const candidates = [];
+    for (const row of clips) {
+      if (row.status !== 'published' || !creators.has(row.creator)) continue;
+      if (kind === 'clip' && row.slug === entry.slug) continue;
+      candidates.push({ value: row, kind: 'clip' });
+    }
+    for (const row of audio.albums) {
+      if (row.status !== 'published' || !creators.has(row.creator)) continue;
+      if (kind === 'album' && row.slug === entry.slug) continue;
+      candidates.push({ value: row, kind: 'album' });
+    }
+    for (const row of audio.tracks) {
+      if (row.status !== 'published' || row.albumSlug || !creators.has(row.creator)) continue;
+      if (kind === 'track' && row.slug === entry.slug) continue;
+      candidates.push({ value: row, kind: 'track' });
+    }
+    const scored = [];
+    for (const cand of candidates) {
+      let score = 0;
+      if (cand.value.creator === entry.creator) score += 1;
+      if (entryTags.size && Array.isArray(cand.value.tags)) {
+        for (const t of cand.value.tags) {
+          if (entryTags.has(t)) score += 2;
+        }
+      }
+      if (score > 0) scored.push({ cand, score });
+    }
+    scored.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      const pv = Number(b.cand.value.playCount || 0) - Number(a.cand.value.playCount || 0);
+      if (pv) return pv;
+      return String(b.cand.value.publishedAt || '').localeCompare(String(a.cand.value.publishedAt || ''));
+    });
+    const out = [];
+    for (const row of scored.slice(0, 12)) {
+      try {
+        out.push(mapItem(row.cand.value, row.cand.kind, creators));
+      } catch (_) {}
+    }
+    return out;
   }
 
   async function fetchClip(ctx, slug) {
@@ -295,6 +389,7 @@
     }
     return [
       {
+        quality: '原画',
         url,
         format: ext === 'm3u8' ? 'hls' : ext,
         label: '原画',
@@ -328,11 +423,11 @@
     for (const card of doc.select('main .clip-grid a.clip-card[href]')) {
       const u = Jmlis.url.parse(card.attr('href'), BASE);
       if (!u || u.origin !== BASE) {
-        throw Jmlis.error('PARSE', '媒体数据无效');
+        continue;
       }
       const match = /^\/(clip|collection)\/([a-z0-9][a-z0-9-]{0,180})\/$/.exec(u.pathname);
       if (!match || seen.has(match[2])) {
-        throw Jmlis.error('PARSE', '媒体数据无效');
+        continue;
       }
       seen.add(match[2]);
       const h3 = card.selectFirst('h3');
@@ -411,7 +506,7 @@
     apiVersion: 1,
     key: 'asmrhoney',
     name: 'ASMRHoney',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'asmr',
@@ -420,8 +515,7 @@
     description: '中文与多语 ASMR 音视频，支持创作者和标签筛选',
     homepage: BASE,
     domains: ['asmrhoney.com'],
-    network: { mode: 'native', origin: BASE, vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: BASE },
+    network: { mode: 'native', vpnHint: true },
     imageHeaders: { Referer: `${BASE}/` },
     defaultFeed: 'videos',
     layout: 'grid',
@@ -433,6 +527,8 @@
       { key: 'audio', label: '音频', options: AUDIO_FEED_OPTIONS, layout: 'grid', pagination: 'paged' },
     ],
     searchFilters: SEARCH_FILTERS,
+    linkPatterns: ['asmrhoney\\.com/((?:clip|collection)/[a-z0-9][a-z0-9-]{0,180})(?:/|[?#]|$)'],
+    idPattern: '^(?:[cat]:[a-z0-9][a-z0-9-]{0,180}(?:/t/[a-z0-9][a-z0-9-]{0,180})?|(?:clip|collection)/[a-z0-9][a-z0-9-]{0,180})$',
 
     async feed(key, req) {
       if (key !== 'videos' && key !== 'audio') {
@@ -496,37 +592,63 @@
           .flatMap((row) => (Array.isArray(row.tags) ? row.tags : []))
       );
       const data = await fetchJsonData(this, 'triggers');
-      if (!Array.isArray(data.triggers) || data.triggers.length > 499) {
+      if (!Array.isArray(data.triggers)) {
         throw Jmlis.error('PARSE', '媒体数据无效');
       }
-      return [
-        { value: 'all', label: '全部' },
-        ...data.triggers
-          .filter((row) => used.has(row.slug))
-          .map((row) => {
-            const slug = String(row.slug || '');
-            if (!TAG_RE.test(slug)) {
-              throw Jmlis.error('PARSE', '媒体数据无效');
-            }
-            return { value: slug, label: String(row.label_zh || slug) };
-          }),
-      ];
+      const seenTriggers = new Set();
+      const tagOptions = [{ value: 'all', label: '全部' }];
+      for (const row of data.triggers) {
+        const slug = String((row && row.slug) || '');
+        if (!slug || !TAG_RE.test(slug) || !used.has(slug) || seenTriggers.has(slug)) {
+          continue;
+        }
+        seenTriggers.add(slug);
+        tagOptions.push({ value: slug, label: String(row.label_zh || slug) });
+      }
+      return tagOptions;
     },
 
     async detail(workId) {
-      const { id, entry, audio, creators } = await resolveWork(this, workId);
+      const { id, entry, audio, clips, creators } = await resolveWork(this, workId);
       if (id.track) {
         throw Jmlis.error('NOT_FOUND', '内容不存在或已被删除');
       }
-      const kind = id.kind === 'c' ? 'clip' : id.kind === 'a' ? 'album' : 'track';
+      const kind = id.kind === 'a' ? 'album' : id.kind === 't' ? 'track' : 'clip';
       const item = mapItem(entry, kind, creators);
+      const triggerLabels = new Map();
+      if (Array.isArray(entry.tags) && entry.tags.length) {
+        try {
+          const trig = await fetchJsonData(this, 'triggers');
+          if (Array.isArray(trig.triggers)) {
+            for (const t of trig.triggers) {
+              if (t && typeof t.slug === 'string' && !triggerLabels.has(t.slug)) {
+                triggerLabels.set(t.slug, String(t.label_zh || t.slug));
+              }
+            }
+          }
+        } catch (_) {}
+      }
+      const detailExtras = {
+        authorSearch: { filters: { creator: entry.creator } },
+      };
+      if (Array.isArray(item.tags) && item.tags.length) {
+        detailExtras.tags = item.tags.map((slug) => ({
+          name: triggerLabels.get(slug) || slug,
+          filters: { tag: slug },
+        }));
+      }
+      const related = buildRelated(entry, kind, audio, clips, creators);
+      if (related.length) {
+        detailExtras.related = related;
+      }
 
       if (entry.kind === 'collection') {
-        const rootSlug = validSlug(entry.collectionSlug || id.slug);
+        const rootSlug = validSlug(entry.collectionSlug || entry.slug);
         const chapters = [];
         await collectCollectionVideos(this, item.id, rootSlug, 0, '', chapters, new Set());
         return {
           ...item,
+          ...detailExtras,
           url: `${BASE}/collection/${rootSlug}/`,
           description: '',
           chapters: chapters.length > 0 ? chapters : null,
@@ -535,11 +657,12 @@
       }
 
       if (kind === 'clip') {
-        const clip = await fetchClip(this, id.slug);
+        const clip = await fetchClip(this, entry.slug);
         return {
           ...item,
+          ...detailExtras,
           description: typeof clip.description === 'string' ? clip.description : '',
-          url: `${BASE}/clip/${id.slug}/`,
+          url: `${BASE}/clip/${entry.slug}/`,
           chapters: null,
           singleChapterId: '_',
         };
@@ -557,6 +680,7 @@
         });
         return {
           ...item,
+          ...detailExtras,
           description: '',
           url: `${BASE}/creator/${entry.creator}/?media=audio`,
           chapters: chapters.length > 0 ? chapters : null,
@@ -566,6 +690,7 @@
 
       return {
         ...item,
+        ...detailExtras,
         description: '',
         url: `${BASE}/creator/${entry.creator}/?media=audio`,
         chapters: [{ id: item.id, title: item.title }],
@@ -576,13 +701,16 @@
     async videos(workId, chapterId) {
       const { id, entry, audio } = await resolveWork(this, workId);
       const wanted = String(chapterId || '').trim();
+      const workNodeId = entry.kind === 'collection'
+        ? `c:${entry.slug}`
+        : (id.kind === 'a' ? `a:${entry.slug}` : id.kind === 't' ? `t:${entry.slug}` : `c:${entry.slug}`);
 
       if (entry.kind === 'collection') {
         let targetId = wanted;
         if (!targetId || targetId === '_') {
-          const rootSlug = validSlug(entry.collectionSlug || id.slug);
+          const rootSlug = validSlug(entry.collectionSlug || entry.slug);
           const chapters = [];
-          await collectCollectionVideos(this, workId, rootSlug, 0, '', chapters, new Set());
+          await collectCollectionVideos(this, workNodeId, rootSlug, 0, '', chapters, new Set());
           if (!chapters.length) {
             throw Jmlis.error('UNSUPPORTED', '此合集暂无可用播放地址');
           }
@@ -592,7 +720,7 @@
         if (!match) {
           throw Jmlis.error('NOT_FOUND', '内容不存在或已被删除');
         }
-        const rows = await resolveCollectionFolder(this, workId, match[1], entry);
+        const rows = await resolveCollectionFolder(this, workNodeId, match[1], entry);
         const row = rows.find((r) => r.slug === match[2] && r.kind === 'video');
         if (!row) {
           throw Jmlis.error('NOT_FOUND', '内容不存在或已被删除');
@@ -600,13 +728,13 @@
         return clipVideos(this, row.slug);
       }
 
-      if (id.kind === 'c' && !id.track) {
-        return clipVideos(this, id.slug);
+      if ((id.kind === 'c' || id.kind === 'col') && !id.track) {
+        return clipVideos(this, entry.slug);
       }
 
       let track = null;
       if (id.kind === 't' && !id.track) {
-        if (wanted && wanted !== '_' && wanted !== workId) {
+        if (wanted && wanted !== '_' && wanted !== workId && wanted !== workNodeId) {
           throw Jmlis.error('NOT_FOUND', '内容不存在或已被删除');
         }
         track = entry;
@@ -616,7 +744,7 @@
           track = tracks[0] || null;
         } else {
           const node = parseId(wanted);
-          if (node.kind !== 'a' || node.slug !== id.slug || !node.track) {
+          if (node.kind !== 'a' || node.slug !== entry.slug || !node.track) {
             throw Jmlis.error('NOT_FOUND', '内容不存在或已被删除');
           }
           track = tracks.find((t) => t.slug === node.track) || null;
@@ -627,11 +755,12 @@
         throw Jmlis.error('NOT_FOUND', '内容不存在或已被删除');
       }
       const format = String(track.format || '').toLowerCase();
-      if (!['mp3', 'm4a'].includes(format)) {
+      if (!ALLOWED_AUDIO_EXTS.includes(format)) {
         throw Jmlis.error('UNSUPPORTED', '媒体格式不支持');
       }
       return [
         {
+          quality: '原画',
           url: safeUrl(track.audioUrl),
           format,
           label: '原画',

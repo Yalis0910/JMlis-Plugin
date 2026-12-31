@@ -26,7 +26,7 @@
     const s = String(raw == null ? '' : raw).trim();
     if (!s) return null;
     const u = Jmlis.url.parse(s, base);
-    if (!u || u.protocol !== 'https:' || u.username || u.password) return null;
+    if (!u || u.protocol !== 'https:' || u.username || u.password || u.port) return null;
     if (isPrivateIp(u.hostname)) return null;
     return u;
   }
@@ -70,28 +70,36 @@
       v.username ||
       ''
     );
+    const authorAvatarRaw =
+      (v.author && (v.author.avatar || v.author.avatar_url)) ||
+      (v.channel && (v.channel.avatar || v.channel.avatar_url)) ||
+      v.avatar ||
+      '';
+    const authorAvatar = publicHttpsUrl(authorAvatarRaw, BASE);
     const item = {
       id,
       title,
       cover,
       coverAspect: 9 / 16,
       url: `${BASE}/video/${id}`,
-      mediaKind: 'video',
       mediaType: 'video',
     };
     if (authorName) {
       item.authors = [authorName];
-      item.author = { name: authorName };
+      item.author = { name: authorName, search: { keyword: authorName } };
+      if (authorAvatar) item.author.avatar = authorAvatar.href;
     }
     if (v.duration) item.duration = String(v.duration);
-    if (Number.isFinite(likesRaw) && likesRaw > 0) item.likes = Math.round(likesRaw);
-    if (Number.isFinite(viewsRaw) && viewsRaw > 0) item.views = Math.round(viewsRaw);
-    if (item.likes || item.views) {
-      item.stats = {
-        likes: item.likes,
-        views: item.views,
-      };
+    const stats = {};
+    if (Number.isFinite(likesRaw) && likesRaw > 0) {
+      item.likes = String(Math.round(likesRaw));
+      stats.likes = Math.round(likesRaw);
     }
+    if (Number.isFinite(viewsRaw) && viewsRaw > 0) {
+      item.views = Math.round(viewsRaw);
+      stats.views = Math.round(viewsRaw);
+    }
+    if (Object.keys(stats).length) item.stats = stats;
     return item;
   }
 
@@ -197,7 +205,7 @@
     apiVersion: 1,
     key: 'tikporn',
     name: 'Tik.porn',
-    version: '1.1.0',
+    version: '1.1.2',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'shortvideo',
@@ -206,16 +214,16 @@
     description: '竖屏短视频推荐，支持连续播放和搜索',
     homepage: `${BASE}/`,
     domains: ['tik.porn'],
-    network: { mode: 'browser', origin: BASE, vpnHint: true },
+    network: { mode: 'browser', vpnHint: true },
     imageHeaders: { Referer: 'https://image-cdn.tik.porn/' },
-    media: { mode: 'native', scope: 'session', origin: BASE },
     idPattern: '^[1-9]\\d{0,11}$',
     linkPatterns: ['tik\\.porn/video/([1-9]\\d{0,11})(?:[/?#]|$)'],
     defaultFeed: 'recommend',
     layout: 'shortVideo',
     pagination: 'infinite',
+    detailLayout: 'standard',
     browseLayout: 'grid',
-    feeds: [{ key: 'recommend', label: '推荐', layout: 'shortVideo', pagination: 'infinite' }],
+    feeds: [{ key: 'recommend', label: '推荐', layout: 'shortVideo', pagination: 'infinite', detailLayout: 'standard' }],
     searchHint: '搜索作品名或标签',
 
     async feed(key, req = {}) {
@@ -320,13 +328,49 @@
         seen.add(lower);
         tags.push({ name, keyword: name });
       }
-      return {
+      const description = Jmlis.utils.collapseWhitespace(
+        (video.metadata && video.metadata.description) ||
+        (video.texts && video.texts.description) ||
+        video.description ||
+        ''
+      );
+      const uploaded = String(
+        video.uploaded ||
+        video.created_at ||
+        video.createdAt ||
+        video.date ||
+        (video.metadata && video.metadata.date) ||
+        ''
+      ).trim();
+      const out = {
         ...item,
+        description,
         tags: tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [],
         chapters: null,
         singleChapterId: id,
-        mediaKind: 'video',
+        mediaType: 'video',
       };
+      if (uploaded) out.uploaded = uploaded;
+      if (item.author && item.author.search) out.authorSearch = item.author.search;
+      return out;
+    },
+
+    async related(value) {
+      const id = validId(value);
+      const p = await fetchPageProps(this, `/video/${id}`);
+      const rows = p.initialRelatedVideos && Array.isArray(p.initialRelatedVideos.data)
+        ? p.initialRelatedVideos.data
+        : [];
+      const seen = new Set([id]);
+      const items = [];
+      for (const r of rows) {
+        const item = parseItem(r);
+        if (item && !seen.has(item.id)) {
+          seen.add(item.id);
+          items.push(item);
+        }
+      }
+      return { items, page: 1, hasNext: false };
     },
 
     async videos(value) {
@@ -335,22 +379,30 @@
       const seen = new Set();
       const sources = [v.source, ...(Array.isArray(v.sources) ? v.sources : [])];
       for (const s of sources) {
-        const rawUrl = typeof s === 'string' ? s : (s && s.src);
+        const rawUrl = typeof s === 'string' ? s : (s && (s.src || s.url || s.file));
         const url = mediaUrl(rawUrl);
         if (!url || seen.has(url)) continue;
         seen.add(url);
         const u = Jmlis.url.parse(url, BASE);
-        const format = u && /\.m3u8$/i.test(u.pathname) ? 'hls' : 'mp4';
+        const typeLow = s && typeof s === 'object' ? String(s.type || '').toLowerCase() : '';
+        const format = (u && /\.m3u8$/i.test(u.pathname)) || typeLow.includes('mpegurl') ? 'hls' : 'mp4';
+        const rawLabel = s && typeof s === 'object'
+          ? String(s.label || s.quality || s.resolution || s.height || s.res || '').trim()
+          : '';
+        const qMatch = rawLabel.match(/(\d{3,4})\s*p?/i);
+        const quality = qMatch ? qMatch[1] : '0';
+        const label = rawLabel || (quality !== '0' ? `${quality}P` : '原画');
         result.push({
           url,
-          quality: '0',
-          label: '原画',
+          quality,
+          label,
           format,
           headers: { Referer: `${BASE}/` },
-          preferred: result.length === 0,
         });
       }
       if (!result.length) throw Jmlis.error('UNSUPPORTED', '此影片暂无可用播放地址');
+      result.sort((a, b) => Number(b.quality) - Number(a.quality));
+      result[0].preferred = true;
       return result;
     },
 
@@ -397,13 +449,13 @@
           },
           body,
           date: dateEl ? Jmlis.utils.collapseWhitespace(dateEl.text()) : '',
-          likes: likesEl ? (Number(likesEl.text()) || 0) : 0,
+          likes: likesEl ? (Jmlis.utils.parseCount(likesEl.text()) || 0) : 0,
           replyCount: replyMatch ? (Number(replyMatch[0]) || 0) : 0,
           repliesAvailable: false,
           replies: [],
         });
       }
-      if (!items.length) throw Jmlis.error('PARSE', '评论数据无效');
+      if (!items.length) return { items: [], page, hasNext: false };
       return { items, page, hasNext: false };
     },
   });

@@ -259,6 +259,26 @@
     return d && d.data && d.data.name ? d.data : null;
   }
 
+  function formatDuration(sec) {
+    const n = Math.floor(Number(sec) || 0);
+    if (n <= 0) return '';
+    const h = Math.floor(n / 3600);
+    const m = Math.floor((n % 3600) / 60);
+    const s = n % 60;
+    const mm = String(m).padStart(2, '0');
+    const ss = String(s).padStart(2, '0');
+    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+
+  function clampAspect(w, h, fallback) {
+    const nw = Number(w) || 0;
+    const nh = Number(h) || 0;
+    if (nw > 0 && nh > 0) {
+      return Math.max(0.21, Math.min(4.99, Number((nw / nh).toFixed(2))));
+    }
+    return fallback;
+  }
+
   function cleanUrl(u) {
     return String(u || '').replace(/&amp;/g, '&');
   }
@@ -275,8 +295,9 @@
       if (!m || m.status !== 'valid') continue;
       const lastPreview = Array.isArray(m.p) && m.p.length ? m.p[m.p.length - 1] : null;
       const preview = cleanUrl((lastPreview && lastPreview.u) || (m.s && (m.s.u || m.s.gif)) || '');
+      const aspect = clampAspect(m.s && m.s.x, m.s && m.s.y, undefined);
       if (m.e === 'Image' && m.s && m.s.u) {
-        out.push({ id, type: 'image', url: cleanUrl(m.s.u), preview });
+        out.push({ id, type: 'image', url: cleanUrl(m.s.u), preview, aspect });
       } else if (m.e === 'AnimatedImage' && m.s && (m.s.mp4 || m.s.gif)) {
         out.push({
           id,
@@ -284,60 +305,83 @@
           url: cleanUrl(m.s.mp4 || m.s.gif),
           format: m.s.mp4 ? 'mp4' : undefined,
           preview,
+          aspect,
         });
       } else if (m.e === 'RedditVideo' && m.s && (m.s.hlsUrl || m.s.mp4)) {
+        const sources = [];
+        if (m.s.hlsUrl) sources.push({ url: cleanUrl(m.s.hlsUrl), format: 'hls', quality: 'hls' });
+        if (m.s.mp4) sources.push({ url: cleanUrl(m.s.mp4), format: 'mp4', quality: m.s.y ? String(m.s.y) : '0' });
         out.push({
           id,
           type: 'video',
           url: cleanUrl(m.s.hlsUrl || m.s.mp4),
           format: m.s.hlsUrl ? 'hls' : 'mp4',
+          sources,
           preview,
+          aspect,
         });
       }
     }
 
+    const previewImg = item.preview && Array.isArray(item.preview.images) ? item.preview.images[0] : null;
+    const previewSrc = previewImg && previewImg.source ? previewImg.source : null;
+    const previewAspect = clampAspect(previewSrc && previewSrc.width, previewSrc && previewSrc.height, undefined);
+
     const u = cleanUrl(item.url_overridden_by_dest || item.url);
     if (!out.length && item.post_hint === 'image' && u) {
-      out.push({ id: 'image', type: 'image', url: u, preview: u });
+      out.push({ id: 'image', type: 'image', url: u, preview: u, aspect: previewAspect });
     }
 
     const video = (item.secure_media && item.secure_media.reddit_video)
       || (item.media && item.media.reddit_video);
-    const previewImg = item.preview && Array.isArray(item.preview.images) ? item.preview.images[0] : null;
     const preview = cleanUrl(
-      (previewImg && previewImg.source && previewImg.source.url)
+      (previewSrc && previewSrc.url)
       || (/^https?:/.test(item.thumbnail || '') ? item.thumbnail : '')
     );
     if (item.is_video && video && (video.hls_url || video.fallback_url)) {
+      const sources = [];
+      const vq = Number(video.height) > 0 ? String(Math.floor(Number(video.height))) : '0';
+      if (video.hls_url) sources.push({ url: cleanUrl(video.hls_url), format: 'hls', quality: 'hls', label: 'HLS' });
+      if (video.fallback_url) sources.push({ url: cleanUrl(video.fallback_url), format: 'mp4', quality: vq, label: vq !== '0' ? `${vq}P` : 'MP4' });
       out.push({
         id: 'video',
         type: 'video',
         url: cleanUrl(video.hls_url || video.fallback_url),
         format: video.hls_url ? 'hls' : 'mp4',
+        sources,
         preview,
+        aspect: clampAspect(video.width, video.height, previewAspect),
+        duration: formatDuration(video.duration) || undefined,
       });
     }
 
     if (!out.length) {
       const gifId = redgifsId(u);
       if (gifId) {
-        out.push({ id: 'video', type: 'video', episodeId: 'redgifs:' + gifId, preview });
+        out.push({ id: 'video', type: 'video', episodeId: 'redgifs:' + gifId, preview, aspect: previewAspect });
       } else {
         const clip = item.preview && item.preview.reddit_video_preview;
         if (clip && (clip.hls_url || clip.fallback_url)) {
+          const sources = [];
+          const cq = Number(clip.height) > 0 ? String(Math.floor(Number(clip.height))) : '0';
+          if (clip.hls_url) sources.push({ url: cleanUrl(clip.hls_url), format: 'hls', quality: 'hls', label: 'HLS' });
+          if (clip.fallback_url) sources.push({ url: cleanUrl(clip.fallback_url), format: 'mp4', quality: cq, label: cq !== '0' ? `${cq}P` : 'MP4' });
           out.push({
             id: 'video',
             type: 'video',
             url: cleanUrl(clip.hls_url || clip.fallback_url),
             format: clip.hls_url ? 'hls' : 'mp4',
+            sources,
             preview,
+            aspect: clampAspect(clip.width, clip.height, previewAspect),
+            duration: formatDuration(clip.duration) || undefined,
           });
         } else {
           const mp4 = previewImg && previewImg.variants && previewImg.variants.mp4 && previewImg.variants.mp4.source
             ? previewImg.variants.mp4.source.url
             : '';
           if (mp4) {
-            out.push({ id: 'video', type: 'video', url: cleanUrl(mp4), format: 'mp4', preview });
+            out.push({ id: 'video', type: 'video', url: cleanUrl(mp4), format: 'mp4', preview, aspect: previewAspect });
           }
         }
       }
@@ -351,16 +395,16 @@
 
   function toWork(item, fallbackLabel) {
     const media = extractMedia(item);
-    if (!media.length) return null;
     const rawId = String((item && item.id) || '').trim();
     if (!POST_ID_RE.test(rawId)) return null;
-    const mediaType = media[0].type === 'video' ? 'video' : 'comic';
+    const text = String((item && item.selftext) || '').trim();
+    const rawTitle = String((item && item.title) || '').trim();
+    if (!media.length && !text && !rawTitle) return null;
+    const mediaType = media.length && media[0].type === 'video' ? 'video' : 'comic';
     const id = mediaType + ':' + rawId;
     const community = (item && item.subreddit_name_prefixed)
       || (item && item.subreddit ? 'r/' + item.subreddit : (fallbackLabel || ''));
-    const rawTitle = String((item && item.title) || '');
     const title = community ? community + ' · ' + rawTitle : rawTitle;
-    const text = String((item && item.selftext) || '').trim();
     const author = String((item && item.author) || '').trim();
     const images = media.filter((m) => m.type === 'image');
     const createdUtc = Number(item && item.created_utc);
@@ -368,16 +412,30 @@
       ? new Date(createdUtc * 1000).toISOString().slice(0, 10)
       : '';
     const score = Number(item && item.score);
-    const likes = Number.isFinite(score) && score >= 0 ? String(score) : '';
+    const likesNum = Number.isFinite(score) ? Math.floor(score) : undefined;
+    const likes = likesNum !== undefined ? String(likesNum) : '';
     const numComments = Number(item && item.num_comments);
+    const numCrossposts = Number(item && item.num_crossposts);
     const publishedAt = Number.isFinite(createdUtc) && createdUtc > 0
       ? new Date(createdUtc * 1000).toISOString()
       : '';
+    const flair = Jmlis.utils.collapseWhitespace((item && item.link_flair_text) || '');
+    const tags = flair ? [flair] : [];
+    const isLiked = item && item.likes === true ? true : (item && item.likes === false ? false : null);
+    const isFavorited = item && typeof item.saved === 'boolean' ? item.saved : null;
+    const locked = Boolean(item && item.locked);
+    const first = media[0];
+    const coverAspect = first
+      ? (first.aspect || (mediaType === 'video' ? 16 / 9 : undefined))
+      : undefined;
+    const duration = first && first.duration ? first.duration : undefined;
     let vIdx = 0;
     const attachments = media.map((m) => ({
       type: m.type === 'video' ? 'video' : 'image',
       url: m.type === 'image' ? m.url : undefined,
       preview: m.preview || (m.type === 'image' ? m.url : undefined),
+      aspect: m.aspect,
+      duration: m.duration,
       chapterId: m.type === 'video' ? (m.episodeId || ('v:' + (vIdx++))) : undefined,
     }));
     return {
@@ -389,13 +447,20 @@
       authors: author ? [author] : [],
       uploader: author,
       category: community,
-      cover: media[0].preview || media[0].url || '',
-      coverAspect: mediaType === 'video' ? 16 / 9 : undefined,
+      cover: first ? (first.preview || first.url || '') : '',
+      coverAspect,
+      duration,
       pages: images.length || undefined,
       uploaded,
       publishedAt,
       likes,
+      likesNum,
       numComments: Number.isFinite(numComments) && numComments >= 0 ? Math.floor(numComments) : undefined,
+      reposts: Number.isFinite(numCrossposts) && numCrossposts >= 0 ? Math.floor(numCrossposts) : undefined,
+      tags,
+      isLiked,
+      isFavorited,
+      locked,
       url: HOME + String((item && item.permalink) || ''),
       text,
       media,
@@ -432,14 +497,20 @@
         communitySearch: w.category ? { keyword: w.category } : undefined,
         cover: w.cover,
         coverAspect: w.coverAspect,
+        duration: w.duration,
         pages: w.pages,
         uploaded: w.uploaded,
         publishedAt: w.publishedAt || undefined,
-        likes: w.likes,
+        likes: w.likes || undefined,
+        tags: w.tags.length ? w.tags : undefined,
+        isLiked: w.isLiked,
+        isFavorited: w.isFavorited,
+        locked: w.locked || undefined,
         media: w.attachments,
         stats: {
-          likes: w.likes || undefined,
+          likes: w.likesNum,
           comments: w.numComments,
+          reposts: w.reposts,
         },
       }));
     const after = (data && data.data && data.data.after) || null;
@@ -497,7 +568,7 @@
       author: { name },
       body,
       date: Number.isFinite(row.created_utc) ? new Date(row.created_utc * 1000).toISOString() : '',
-      likes: Number.isFinite(row.score) && row.score >= 0 ? row.score : undefined,
+      likes: Number.isFinite(row.score) ? Math.floor(row.score) : undefined,
       replyCount,
       repliesAvailable: children.length > 0,
       replies,
@@ -556,7 +627,7 @@
     apiVersion: 1,
     key: 'reddit',
     name: '红迪',
-    version: '1.1.0',
+    version: '1.1.2',
     minAppVersion: '3.1.1',
     type: 'mixed',
     mediaTypes: ['comic', 'video'],
@@ -575,7 +646,6 @@
       'redgifs.com',
     ],
     network: { mode: 'native', vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: HOME },
     imageHeaders: { Referer: HOME + '/' },
     linkPatterns: [
       '(?:www\\.|old\\.)?reddit\\.com/r/[A-Za-z0-9_]+/comments/([a-z0-9]{1,32})',
@@ -583,32 +653,19 @@
     idPattern: '^(?:(?:comic|video):)?([a-z0-9]{1,32})$',
     account: {
       type: 'cookies',
-      title: '登录 Reddit',
-      hint: '请在 Reddit 页面完成登录；需允许第三方 OAuth 页面和回调。',
       loginUrl: HOME + '/login/',
       cookieUrl: HOME + '/',
-      required: true,
       requiredCookies: ['reddit_session'],
-      loginDomains: [
-        'reddit.com',
-        'www.reddit.com',
-        'old.reddit.com',
-        'accounts.reddit.com',
-        'oauth.reddit.com',
-        'accounts.google.com',
-        'appleid.apple.com',
-        'account.apple.com',
-      ],
     },
     defaultFeed: 'recommended',
     layout: 'timeline',
     pagination: 'infinite',
     detailLayout: 'post',
     feeds: [
-      { key: 'recommended', label: '推荐', layout: 'timeline', pagination: 'infinite' },
-      { key: 'popular', label: '热门', layout: 'timeline', pagination: 'infinite' },
+      { key: 'recommended', label: '推荐', layout: 'timeline', pagination: 'infinite', detailLayout: 'post' },
+      { key: 'popular', label: '热门', layout: 'timeline', pagination: 'infinite', detailLayout: 'post' },
     ],
-    searchHint: '搜索 Reddit 帖子（需登录）',
+    searchHint: '搜索 Reddit 帖子或输入 r/版块名（需登录）',
     searchFilters: [
       {
         key: 'sort',
@@ -616,7 +673,23 @@
         default: 'relevance',
         options: [
           { value: 'relevance', label: '相关度' },
+          { value: 'hot', label: '热门' },
+          { value: 'top', label: '最佳' },
           { value: 'new', label: '最新' },
+          { value: 'comments', label: '评论最多' },
+        ],
+      },
+      {
+        key: 't',
+        label: '时间',
+        default: 'all',
+        options: [
+          { value: 'all', label: '全部时间' },
+          { value: 'hour', label: '1小时内' },
+          { value: 'day', label: '今天' },
+          { value: 'week', label: '本周' },
+          { value: 'month', label: '本月' },
+          { value: 'year', label: '今年' },
         ],
       },
     ],
@@ -639,16 +712,32 @@
       const keyword = String((req && req.keyword) || '').trim();
       if (!keyword) return { items: [], page: 1, hasNext: false };
       const filters = (req && req.filters) || {};
-      const sort = filters.sort === 'new' ? 'new' : 'relevance';
+      const validSorts = new Set(['relevance', 'hot', 'top', 'new', 'comments']);
+      const sort = validSorts.has(String(filters.sort || '')) ? String(filters.sort) : 'relevance';
+      const validTimes = new Set(['hour', 'day', 'week', 'month', 'year', 'all']);
+      const timeRange = validTimes.has(String(filters.t || '')) ? String(filters.t) : 'all';
+      const reqMediaType = String((req && req.mediaType) || '').trim().toLowerCase();
+
+      const subMatch = /^\/?r\/([A-Za-z0-9][A-Za-z0-9_-]{1,20})\/?$/i.exec(keyword);
+      if (subMatch && !BANNED_SUBREDDITS.has(subMatch[1].toLowerCase())) {
+        const subName = subMatch[1];
+        const subSort = (sort === 'new' || sort === 'top' || sort === 'hot') ? sort : 'hot';
+        const params = { limit: 25, sort: subSort };
+        if (subSort === 'top' && timeRange !== 'all') params.t = timeRange;
+        if (req.cursor) params.after = String(req.cursor);
+        const data = await apiJson(this, `/r/${encodeURIComponent(subName)}/${subSort}.json`, { params });
+        return parseListing(data, req, 'r/' + subName, reqMediaType);
+      }
+
       const params = {
         q: keyword,
         limit: 25,
         sort,
         restrict_sr: false,
       };
+      if (timeRange) params.t = timeRange;
       if (req.cursor) params.after = String(req.cursor);
       const data = await apiJson(this, '/search.json', { params });
-      const reqMediaType = String((req && req.mediaType) || '').trim().toLowerCase();
       return parseListing(data, req, '搜索', reqMediaType);
     },
 
@@ -700,14 +789,18 @@
         pages: images.length || undefined,
         uploaded: work.uploaded,
         publishedAt: work.publishedAt || undefined,
-        likes: work.likes,
+        likes: work.likes || undefined,
+        tags: work.tags.length ? [{ label: '标签', tags: work.tags.map((name) => ({ name, keyword: name })) }] : [],
+        isLiked: work.isLiked,
+        isFavorited: work.isFavorited,
+        locked: work.locked || undefined,
         media: work.attachments,
         stats: {
-          likes: work.likes || undefined,
+          likes: work.likesNum,
           comments: work.numComments,
+          reposts: work.reposts,
         },
         chapters,
-        commentsAvailable: true,
       };
     },
 
@@ -742,11 +835,29 @@
       if (targetVideo.episodeId) {
         return this.videos(workId, targetVideo.episodeId);
       }
+      if (Array.isArray(targetVideo.sources) && targetVideo.sources.length) {
+        const seen = new Set();
+        const out = [];
+        for (const s of targetVideo.sources) {
+          if (!s || !s.url || seen.has(s.url)) continue;
+          seen.add(s.url);
+          out.push({
+            quality: String(s.quality || '0'),
+            label: s.label || (s.format === 'hls' ? 'HLS' : 'MP4'),
+            url: s.url,
+            format: s.format || 'mp4',
+            preferred: out.length === 0,
+            headers: { Referer: HOME + '/' },
+          });
+        }
+        if (out.length) return out;
+      }
       if (!targetVideo.url) {
         throw Jmlis.error('UNSUPPORTED', '此影片暂无可用播放地址');
       }
       return [
         {
+          quality: targetVideo.format === 'hls' ? 'hls' : '0',
           url: targetVideo.url,
           format: targetVideo.format || 'mp4',
           preferred: true,
@@ -808,12 +919,14 @@
         offset += batch.length;
         nodes = [];
         for (const focus of batch) {
-          const result = await commentThread(this, id, focus, 20);
-          const node = result.nodes.find((item) => item.kind === 't1' && item.data && item.data.id === focus);
-          if (!node || node.data.parent_id !== parentKey) {
-            throw Jmlis.error('PARSE', '评论数据无效');
+          try {
+            const result = await commentThread(this, id, focus, 20);
+            const node = result.nodes.find((item) => item.kind === 't1' && item.data && item.data.id === focus);
+            if (!node || !node.data || node.data.parent_id !== parentKey) continue;
+            nodes.push(node);
+          } catch (_) {
+            // Skip single broken focus comment instead of failing the whole page.
           }
-          nodes.push(node);
         }
       } else {
         if (Number(req.page || 1) !== 1) {
@@ -853,6 +966,51 @@
         hasNext,
         cursor,
       };
+    },
+
+    async favorites(req = {}) {
+      await ensureLoggedIn(this);
+      const user = await fetchMe(this);
+      if (!user || !user.name) {
+        throw Jmlis.error('LOGIN_REQUIRED', '请先登录 Reddit');
+      }
+      const params = { limit: 25 };
+      if (req.cursor) params.after = String(req.cursor);
+      const data = await apiJson(this, `/user/${encodeURIComponent(user.name)}/saved.json`, { params });
+      return parseListing(data, req, '收藏', '');
+    },
+
+    async interaction(workId, req = {}) {
+      await ensureLoggedIn(this);
+      const { id } = parseWorkId(workId);
+      const type = String((req && req.type) || '');
+      if (type !== 'like' && type !== 'favorite') {
+        throw Jmlis.error('UNSUPPORTED', '不支持的互动操作');
+      }
+      const user = await fetchMe(this);
+      const modhash = user && typeof user.modhash === 'string' ? user.modhash : '';
+      if (!modhash) {
+        throw Jmlis.error('LOGIN_REQUIRED', '当前会话缺少操作凭证，请重新登录 Reddit');
+      }
+      const headers = {
+        Accept: 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Modhash': modhash,
+        Referer: HOME + '/',
+      };
+      const val = Boolean(req.value);
+      const endpoint = type === 'like' ? '/api/vote' : (val ? '/api/save' : '/api/unsave');
+      const formBody = type === 'like'
+        ? `id=${encodeURIComponent('t3_' + id)}&dir=${val ? 1 : 0}&uh=${encodeURIComponent(modhash)}`
+        : `id=${encodeURIComponent('t3_' + id)}&uh=${encodeURIComponent(modhash)}`;
+      const res = await this.http.post(API + endpoint, { headers, body: formBody });
+      if (res.status === 401 || res.status === 403) {
+        throw Jmlis.error('LOGIN_REQUIRED', 'Reddit 登录已过期或无权操作，请重新登录');
+      }
+      this.http.ensureOk(res);
+      return type === 'like'
+        ? { ok: true, liked: val }
+        : { ok: true, favorited: val };
     },
 
     async checkAccount() {

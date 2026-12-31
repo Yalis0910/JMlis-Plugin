@@ -2,6 +2,33 @@
   const BASE = 'https://www.popkontv.com';
   const API = 'https://www.popkontv.com/api/proxy/vod/v1';
   const ID_RE = /^[1-9]\d{0,8}$/;
+  const SORT_OPTIONS = [
+    { value: '2', label: '热门' },
+    { value: '1', label: '最新' },
+    { value: '3', label: '点赞' },
+  ];
+  const VALID_SORTS = new Set(SORT_OPTIONS.map((x) => x.value));
+
+  function safeFromCodePoint(full, cp) {
+    if (!Number.isFinite(cp) || cp < 0 || cp > 0x10ffff) return full;
+    try { return String.fromCodePoint(cp); } catch (_) { return full; }
+  }
+
+  function formatDuration(raw) {
+    if (raw === undefined || raw === null || raw === '') return '';
+    if (typeof raw === 'number' || /^\d+$/.test(String(raw).trim())) {
+      const sec = Math.floor(Number(raw));
+      if (!Number.isFinite(sec) || sec <= 0) return '';
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      const mm = String(m).padStart(2, '0');
+      const ss = String(s).padStart(2, '0');
+      return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+    }
+    const s = String(raw).trim();
+    return /^\d{1,3}:\d{2}(?::\d{2})?$/.test(s) ? s : '';
+  }
 
   function isPublicHostname(host) {
     const h = String(host || '').toLowerCase();
@@ -37,8 +64,8 @@
       .replace(/&quot;/g, '"')
       .replace(/&#39;|&apos;/g, "'")
       .replace(/&nbsp;/g, ' ')
-      .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
-      .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
+      .replace(/&#x([0-9a-fA-F]+);/g, (full, hex) => safeFromCodePoint(full, parseInt(hex, 16)))
+      .replace(/&#(\d+);/g, (full, n) => safeFromCodePoint(full, Number(n)));
   }
 
   function htmlToPlainText(html) {
@@ -101,7 +128,15 @@
       cover: coverUrl ? coverUrl.href : '',
       coverAspect: 16 / 9,
       url: BASE + '/vod/' + id,
+      mediaType: 'video',
     };
+    const authorName = v && v.nickName ? String(v.nickName).trim() : '';
+    if (authorName) {
+      item.authors = [authorName];
+      item.author = { name: authorName, search: { keyword: authorName } };
+    }
+    const dur = formatDuration(v && (v.vodTime ?? v.playTime ?? v.duration));
+    if (dur) item.duration = dur;
     if (Number.isFinite(count) && count > 0) item.views = count;
     if (v.ago) item.uploaded = v.ago;
     return item;
@@ -111,17 +146,16 @@
     apiVersion: 1,
     key: 'popkontv_recording',
     name: 'PopkonTV 录播',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'recording',
     language: 'ko',
     color: '#F04A55',
-    description: '韩国主播录播，支持推荐、分页与 MP4 播放',
+    description: '韩国主播录播，支持推荐、排序、分页与 MP4/HLS 播放',
     homepage: 'https://www.popkontv.com/vod',
     domains: ['popkontv.com'],
-    network: { mode: 'native', origin: BASE, vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: BASE },
+    network: { mode: 'native', vpnHint: true },
     imageHeaders: { Referer: BASE + '/' },
     idPattern: '^[1-9]\\d{0,8}$',
     linkPatterns: ['popkontv\\.com/vod/([1-9]\\d{0,8})(?:[/?#]|$)'],
@@ -130,17 +164,34 @@
     pagination: 'paged',
     detailLayout: 'standard',
     browseLayout: 'grid',
-    feeds: [{ key: 'recommend', label: '推荐', layout: 'grid', pagination: 'paged' }],
+    feeds: [
+      {
+        key: 'recommend',
+        label: '推荐',
+        layout: 'grid',
+        pagination: 'paged',
+        options: [
+          {
+            key: 'sortType',
+            label: '排序',
+            default: '2',
+            options: SORT_OPTIONS,
+          },
+        ],
+      },
+    ],
 
     async feed(key, req = {}) {
       if (key !== 'recommend') throw Jmlis.error('CONFIG', '未知视频列表');
       const page = Math.max(1, Math.floor(Number(req && req.page) || 1));
+      const rawSort = String((req && req.options && req.options.sortType) || '2');
+      const sortType = VALID_SORTS.has(rawSort) ? Number(rawSort) : 2;
       const data = await postApi(this, '/list', {
         category: 9,
         groupCode: 1,
         pageNum: page,
         pageSize: 20,
-        sortType: 2,
+        sortType,
       });
       if (!Array.isArray(data && data.vodList) || !Number.isFinite(Number(data.totalCnt))) {
         throw Jmlis.error('PARSE', '录播数据无效');
@@ -162,20 +213,44 @@
       const tags = (Array.isArray(data.hashTags) ? data.hashTags : [])
         .filter((t) => typeof t === 'string' && t.trim())
         .map((t) => ({ name: t.trim(), keyword: t.trim() }));
+      const authorName = data.nickName ? String(data.nickName).trim() : '';
+      const authorAvatar = publicHttpsUrl(data.profileImage || data.profileImg || '');
+      const duration = formatDuration(data.vodTime ?? data.playTime ?? data.duration);
+      const views = Number(data.viewCnt);
+      const likesNum = Number(data.goodCnt ?? data.likeCnt ?? 0);
+      const commentsNum = Number(data.commentCnt ?? data.replyCnt ?? 0);
       const detail = {
         id,
         title: String(data.vodTitle),
         cover: coverUrl ? coverUrl.href : '',
         coverAspect: 16 / 9,
         url: BASE + '/vod/' + id,
+        mediaType: 'video',
         description: data.contentTxt || '',
-        authors: data.nickName ? [String(data.nickName)] : [],
+        authors: authorName ? [authorName] : [],
         tags: tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [],
         chapters: null,
       };
+      if (authorName) {
+        detail.author = { name: authorName, search: { keyword: authorName } };
+        if (authorAvatar) detail.author.avatar = authorAvatar.href;
+        detail.authorSearch = { keyword: authorName };
+      }
+      if (duration) detail.duration = duration;
       if (data.rdate || data.ago) detail.uploaded = data.rdate || data.ago;
-      const views = Number(data.viewCnt);
-      if (Number.isFinite(views) && views > 0) detail.views = views;
+      const stats = {};
+      if (Number.isFinite(views) && views > 0) {
+        detail.views = Math.floor(views);
+        stats.views = Math.floor(views);
+      }
+      if (Number.isFinite(likesNum) && likesNum > 0) {
+        detail.likes = String(Math.floor(likesNum));
+        stats.likes = Math.floor(likesNum);
+      }
+      if (Number.isFinite(commentsNum) && commentsNum > 0) {
+        stats.comments = Math.floor(commentsNum);
+      }
+      if (Object.keys(stats).length) detail.stats = stats;
       return detail;
     },
 
@@ -199,8 +274,11 @@
       const payload = { idx: Number(work), pageNum: page, pageSize: 10 };
       if (parent) payload.ref = Number(parent);
       const data = await postApi(this, parent ? '/recomments' : '/comments', payload);
-      const rows = parent ? data : (data && data.vodCommentList);
-      if (!Array.isArray(rows) || (!parent && !Number.isFinite(Number(data && data.totalCnt)))) {
+      const rows = parent
+        ? (Array.isArray(data) ? data : (data && (data.vodCommentList || data.list || data.recommentList)))
+        : (data && data.vodCommentList);
+      const rawTotal = data && !Array.isArray(data) ? Number(data.totalCnt) : NaN;
+      if (!Array.isArray(rows) || (!parent && !Number.isFinite(rawTotal))) {
         throw Jmlis.error('PARSE', '评论数据无效');
       }
       const seen = new Set(previous);
@@ -231,8 +309,15 @@
       if (rows.length && !items.length && !rows.every((row) => previous.includes(String(row.pkCode)))) {
         throw Jmlis.error('PARSE', '评论数据无效');
       }
-      const total = parent ? items.length : Number(data.totalCnt);
-      const hasNext = !parent && items.length > 0 && seen.size < total;
+      const hasTotal = Number.isFinite(rawTotal) && rawTotal >= 0;
+      const total = hasTotal ? rawTotal : (parent ? seen.size : items.length);
+      const hasNext = Boolean(
+        items.length > 0 && (
+          hasTotal
+            ? seen.size < rawTotal
+            : (parent && rows.length >= 10)
+        )
+      );
       return {
         items,
         page,
@@ -247,10 +332,15 @@
       const data = await postApi(this, '/detail', { idx: Number(id) });
       if (!data || String(data.pk_code) !== id) throw Jmlis.error('NOT_FOUND', '录播不存在');
       const u = publicHttpsUrl(data.vodAddress);
-      if (!u || !/\.mp4$/i.test(u.pathname)) {
+      if (!u) {
         throw Jmlis.error('UNSUPPORTED', '录播暂无可用播放地址');
       }
-      return [{ url: u.href, format: 'mp4', label: '原画', preferred: true, headers: { Referer: BASE + '/' } }];
+      const isHls = /\.m3u8$/i.test(u.pathname);
+      const isMp4 = /\.mp4$/i.test(u.pathname);
+      if (!isHls && !isMp4) {
+        throw Jmlis.error('UNSUPPORTED', '录播暂无可用播放地址');
+      }
+      return [{ url: u.href, quality: '0', format: isHls ? 'hls' : 'mp4', label: '原画', preferred: true, headers: { Referer: BASE + '/' } }];
     },
   });
 })();

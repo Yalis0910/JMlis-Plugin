@@ -4,6 +4,12 @@
   const ID_RE = /^[a-z0-9]{5,64}$/;
   const MAX_BODY_BYTES = 4 * 1024 * 1024;
   const MAX_SESSIONS = 8;
+  const ORIENTATION_OPTIONS = [
+    { value: 'straight', label: 'Straight' },
+    { value: 'gay', label: 'Gay' },
+    { value: 'trans', label: 'Trans' },
+  ];
+  const VALID_ORIENTATIONS = new Set(ORIENTATION_OPTIONS.map((x) => x.value));
 
   const sessions = new Map();
   let nextSession = 0;
@@ -45,7 +51,7 @@
     const s = String(raw == null ? '' : raw).trim();
     if (!s) return null;
     const u = Jmlis.url.parse(s, base);
-    if (!u || u.protocol !== 'https:' || u.username || u.password) return null;
+    if (!u || u.protocol !== 'https:' || u.username || u.password || u.port) return null;
     if (isPrivateIp(u.hostname)) return null;
     return u;
   }
@@ -98,9 +104,15 @@
 
   function parseItem(v) {
     if (!v || !ID_RE.test(String(v.vkey || '')) || !v.videoTitle) return null;
-    const cover = [v.largePreviewUrl, v.imageUrl].find(
-      (u) => typeof u === 'string' && /^https:\/\//i.test(u) && !/blank\.gif/i.test(u)
-    );
+    let cover = '';
+    for (const candidate of [v.largePreviewUrl, v.imageUrl]) {
+      if (typeof candidate !== 'string' || /blank\.gif/i.test(candidate)) continue;
+      const u = publicHttpsUrl(candidate, BASE);
+      if (u) {
+        cover = u.href;
+        break;
+      }
+    }
     if (!cover) return null;
     const authorName = String(v.name || '').trim();
     const item = {
@@ -110,7 +122,6 @@
       coverAspect: 9 / 16,
       url: `${BASE}/shorties/${v.vkey}`,
       subtitle: authorName,
-      mediaKind: 'video',
       mediaType: 'video',
     };
     if (authorName) {
@@ -118,10 +129,18 @@
       item.author = { name: authorName };
     }
     const likes = Number(v.likeNumber);
+    const viewsRaw = v.views ?? v.viewNumber ?? v.viewsCount;
+    const views = viewsRaw !== undefined && viewsRaw !== null ? Jmlis.utils.parseCount(viewsRaw) : 0;
+    const stats = {};
     if (Number.isFinite(likes) && likes > 0) {
-      item.likes = Math.round(likes);
-      item.stats = { likes: Math.round(likes) };
+      item.likes = String(Math.round(likes));
+      stats.likes = Math.round(likes);
     }
+    if (Number.isFinite(views) && views > 0) {
+      item.views = Math.floor(views);
+      stats.views = Math.floor(views);
+    }
+    if (Object.keys(stats).length) item.stats = stats;
     return item;
   }
 
@@ -224,11 +243,29 @@
     return v;
   }
 
+  async function initSession(ctx) {
+    const html = await fetchPage(ctx, '/shorties');
+    const doc = await Jmlis.html.parse(html);
+    const container = doc.selectFirst('#shorties');
+    const token = container ? container.attr('data-token') : '';
+    const seedMatch = /ddSeed\s*=\s*(\d+)/.exec(html);
+    const offsetMatch = /ddOffset\s*=\s*(\d+)/.exec(html);
+    const seed = seedMatch ? Number(seedMatch[1]) : NaN;
+    const offset = offsetMatch ? Number(offsetMatch[1]) : NaN;
+    if (!token) throw Jmlis.error('PARSE', '短视频分页数据无效');
+    const session = ++nextSession;
+    sessions.set(session, token);
+    while (sessions.size > MAX_SESSIONS) {
+      sessions.delete(sessions.keys().next().value);
+    }
+    return { html, token, seed, offset, session };
+  }
+
   Jmlis.register({
     apiVersion: 1,
     key: 'shorties',
     name: 'Pornhub Shorties',
-    version: '1.1.0',
+    version: '1.1.2',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'shortvideo',
@@ -237,16 +274,32 @@
     description: '竖屏短视频推荐，上下滑动连续播放',
     homepage: `${BASE}/shorties`,
     domains: SITE_DOMAINS,
-    network: { mode: 'native', origin: BASE, vpnHint: true },
+    network: { mode: 'native', vpnHint: true },
     imageHeaders: { Referer: `${BASE}/`, Accept: 'image/jpeg' },
-    media: { mode: 'native', scope: 'session', origin: BASE },
     linkPatterns: ['pornhub\\.com/shorties/([a-z0-9]{5,64})(?:[/?#]|$)'],
     idPattern: '^[a-z0-9]{5,64}$',
     defaultFeed: 'recommend',
     layout: 'shortVideo',
     pagination: 'infinite',
+    detailLayout: 'standard',
     browseLayout: 'grid',
-    feeds: [{ key: 'recommend', label: '推荐', layout: 'shortVideo', pagination: 'infinite' }],
+    feeds: [
+      {
+        key: 'recommend',
+        label: '推荐',
+        layout: 'shortVideo',
+        pagination: 'infinite',
+        detailLayout: 'standard',
+        options: [
+          {
+            key: 'orientation',
+            label: '分区',
+            default: 'straight',
+            options: ORIENTATION_OPTIONS,
+          },
+        ],
+      },
+    ],
     settings: [
       {
         key: 'quality',
@@ -264,21 +317,10 @@
     async feed(key, req = {}) {
       if (key !== 'recommend') throw Jmlis.error('CONFIG', '未知视频列表');
       const page = Math.max(1, Math.floor(Number(req.page) || 1));
+      const rawOrientation = String((req.options && req.options.orientation) || 'straight').toLowerCase();
+      const orientation = VALID_ORIENTATIONS.has(rawOrientation) ? rawOrientation : 'straight';
       if (!req.cursor) {
-        const html = await fetchPage(this, '/shorties');
-        const doc = await Jmlis.html.parse(html);
-        const container = doc.selectFirst('#shorties');
-        const token = container ? container.attr('data-token') : '';
-        const seedMatch = /ddSeed\s*=\s*(\d+)/.exec(html);
-        const offsetMatch = /ddOffset\s*=\s*(\d+)/.exec(html);
-        const seed = seedMatch ? Number(seedMatch[1]) : NaN;
-        const offset = offsetMatch ? Number(offsetMatch[1]) : NaN;
-        if (!token) throw Jmlis.error('PARSE', '短视频分页数据无效');
-        const session = ++nextSession;
-        sessions.set(session, token);
-        while (sessions.size > MAX_SESSIONS) {
-          sessions.delete(sessions.keys().next().value);
-        }
+        const { html, seed, offset, session } = await initSession(this);
         const items = extractShortiesData(html).map(parseItem).filter(Boolean);
         const hasNext = Boolean(items.length > 0 && Number.isSafeInteger(seed) && Number.isSafeInteger(offset));
         return {
@@ -296,14 +338,19 @@
         throw Jmlis.error('CONFIG', '短视频分页数据无效');
       }
       makeCursor(cursor.seed, cursor.offset, cursor.session, cursor.batch);
-      const token = sessions.get(cursor.session);
-      if (!token) throw Jmlis.error('CONFIG', '请刷新短视频列表');
+      let sessionId = cursor.session;
+      let token = sessions.get(sessionId);
+      if (!token) {
+        const rebuilt = await initSession(this);
+        sessionId = rebuilt.session;
+        token = rebuilt.token;
+      }
       const body = await fetchPage(this, '/shorties/get', {
         params: {
           seed: cursor.seed,
           offset: cursor.offset,
           token,
-          orientation: 'straight',
+          orientation,
         },
         headers: {
           'X-Request-Token': token,
@@ -327,7 +374,7 @@
         page,
         hasNext,
         cursor: hasNext
-          ? makeCursor(Number(data.seed), Number(data.offset), cursor.session, cursor.batch + 1)
+          ? makeCursor(Number(data.seed), Number(data.offset), sessionId, cursor.batch + 1)
           : undefined,
       };
     },
@@ -336,13 +383,31 @@
       const v = await fetchVideo(this, value);
       const item = parseItem(v);
       if (!item) throw Jmlis.error('PARSE', '短视频数据解析失败');
-      return {
+      const seenTags = new Set();
+      const tagItems = [];
+      const rawTagList = [
+        ...(Array.isArray(v.tags) ? v.tags : []),
+        ...(Array.isArray(v.categories) ? v.categories : []),
+      ];
+      for (const raw of rawTagList) {
+        const name = Jmlis.utils.collapseWhitespace(
+          typeof raw === 'string' ? raw : (raw && (raw.name || raw.tag || raw.title)) || ''
+        );
+        const lower = name.toLowerCase();
+        if (!name || seenTags.has(lower)) continue;
+        seenTags.add(lower);
+        tagItems.push({ name, keyword: name });
+      }
+      const description = String(v.description || v.videoDescription || '').trim();
+      const out = {
         ...item,
-        tags: [],
+        description,
+        tags: tagItems.length ? [{ namespace: 'tag', label: '标签', tags: tagItems }] : [],
         chapters: null,
         singleChapterId: item.id,
-        mediaKind: 'video',
+        mediaType: 'video',
       };
+      return out;
     },
 
     async videos(value) {
@@ -351,21 +416,34 @@
       const seen = new Set();
       const defs = Array.isArray(v.mediaDefinitions) ? v.mediaDefinitions : [];
       for (const m of defs) {
-        if (!m || m.format !== 'hls') continue;
+        if (!m || !m.videoUrl) continue;
         const u = publicHttpsUrl(m.videoUrl, BASE);
+        if (!u) continue;
+        const rawFmt = String(m.format || '').toLowerCase();
+        const isHls = rawFmt === 'hls' || /\.m3u8$/i.test(u.pathname);
+        const isMp4 = rawFmt === 'mp4' || /\.mp4$/i.test(u.pathname);
+        if (!isHls && !isMp4) continue;
         const quality = Number(m.quality);
-        if (!u || !Number.isInteger(quality) || quality < 144 || quality > 4320 || seen.has(u.href)) continue;
-        seen.add(u.href);
+        if (!Number.isInteger(quality) || quality < 144 || quality > 4320) continue;
+        const fmt = isHls ? 'hls' : 'mp4';
+        const dedupeKey = `${fmt}:${u.href}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
         list.push({
           quality: String(quality),
-          label: `${quality}P`,
-          format: 'hls',
+          label: `${quality}P${isMp4 ? ' MP4' : ''}`,
+          format: fmt,
           url: u.href,
           headers: { Referer: `${BASE}/shorties` },
         });
       }
       if (!list.length) throw Jmlis.error('UNSUPPORTED', '此影片暂无可用播放地址');
-      list.sort((a, b) => Number(b.quality) - Number(a.quality));
+      list.sort((a, b) => {
+        const qa = Number(a.quality);
+        const qb = Number(b.quality);
+        if (qb !== qa) return qb - qa;
+        return (a.format === 'hls' ? 0 : 1) - (b.format === 'hls' ? 0 : 1);
+      });
       const prefQuality = Number((this.settings && this.settings.quality) || 720);
       const best = list.find((s) => Number(s.quality) <= prefQuality) || list[list.length - 1];
       best.preferred = true;
@@ -424,16 +502,16 @@
           /[\x00-\x20\x7f]/.test(row.comment_id) ||
           typeof row.comment_text !== 'string'
         ) {
-          throw Jmlis.error('PARSE', '评论数据无效');
+          continue;
         }
         const commentId = String(row.comment_id);
         const rawParent = row.comment_parent_id == null ? '' : String(row.comment_parent_id).trim();
         const parentId = rawParent && rawParent !== '0' ? rawParent : undefined;
         if (parentId && (parentId.length > 256 || /[\x00-\x20\x7f]/.test(parentId))) {
-          throw Jmlis.error('PARSE', '评论数据无效');
+          continue;
         }
         const body = await htmlToCommentText(row.comment_text);
-        if (!body) throw Jmlis.error('PARSE', '评论数据无效');
+        if (!body) continue;
         if (!parsed.has(commentId)) {
           const avatarUrl = publicHttpsUrl(row.avatar_url, pageUrl);
           parsed.set(commentId, {

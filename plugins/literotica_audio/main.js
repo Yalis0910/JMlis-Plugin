@@ -83,17 +83,48 @@
     return u;
   }
 
-  function safeAudio(raw) {
+  const ALLOWED_AUDIO_EXTS = ['mp3', 'm4a', 'wav', 'flac', 'ogg', 'aac', 'mp4', 'm3u8'];
+  const MIME_FORMAT_MAP = {
+    'audio/mpeg': 'mp3',
+    'audio/mp3': 'mp3',
+    'audio/mp4': 'm4a',
+    'audio/x-m4a': 'm4a',
+    'audio/wav': 'wav',
+    'audio/x-wav': 'wav',
+    'audio/flac': 'flac',
+    'audio/ogg': 'ogg',
+    'audio/aac': 'aac',
+    'video/mp4': 'mp4',
+    'application/x-mpegurl': 'hls',
+    'application/vnd.apple.mpegurl': 'hls',
+  };
+
+  function safeAudio(raw, mimeType) {
     const u = Jmlis.url.parse(String(raw || ''), HOME);
-    if (!u || u.protocol !== 'https:' || u.username || u.password || u.port || u.hash) {
+    if (!u || u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443') || u.hash) {
       throw Jmlis.error('PARSE', '媒体数据无效');
     }
     const parts = String(u.pathname || '').split('.');
     const ext = parts.length > 1 ? parts.pop().toLowerCase() : '';
-    if (!['mp3', 'm4a', 'mp4', 'm3u8'].includes(ext)) {
+    let format = '';
+    if (ALLOWED_AUDIO_EXTS.includes(ext)) {
+      format = ext === 'm3u8' ? 'hls' : ext;
+    } else if (mimeType) {
+      const mime = String(mimeType).split(';')[0].trim().toLowerCase();
+      format = MIME_FORMAT_MAP[mime] || '';
+    }
+    if (!format) {
       throw Jmlis.error('UNSUPPORTED', '媒体格式不支持');
     }
-    return { url: u.href, format: ext === 'm3u8' ? 'hls' : ext };
+    return { url: u.href, format };
+  }
+
+  function safeAudioOrNull(raw, mimeType) {
+    try {
+      return safeAudio(raw, mimeType);
+    } catch (_) {
+      return null;
+    }
   }
 
   async function fetchPage(ctx, url, params) {
@@ -312,21 +343,61 @@
     if (!title) {
       throw Jmlis.error('PARSE', '媒体数据无效');
     }
-    const audioEl = doc.selectFirst('audio[src], audio source[src]');
-    const audioRaw = audioEl ? audioEl.attr('src') : '';
-    if (!audioRaw) {
+    const audios = [];
+    const seen = new Set();
+    for (const el of doc.select('audio[src], audio source[src]')) {
+      const raw = el.attr('src');
+      const parsed = safeAudioOrNull(raw, el.attr('type'));
+      if (!parsed || seen.has(parsed.url)) continue;
+      seen.add(parsed.url);
+      const label = String(el.attr('label') || el.attr('data-label') || '').trim();
+      audios.push({
+        url: parsed.url,
+        format: parsed.format,
+        label,
+      });
+    }
+    if (!audios.length) {
       throw Jmlis.error('UNSUPPORTED', '此作品暂无可用播放地址');
     }
     const authorEl = doc.selectFirst('a[rel="author"], a[href*="/authors/"]');
-    const author = authorEl ? authorEl.text() : '';
+    const author = authorEl ? Jmlis.utils.collapseWhitespace(authorEl.text()).replace(/^by\s+/i, '') : '';
     const descMeta = doc.selectFirst('meta[name="description"]');
     const description = descMeta ? descMeta.attr('content') : '';
+    const dateEl = doc.selectFirst('meta[property="article:published_time"], time[datetime], [property="datePublished"]');
+    const uploaded = dateEl
+      ? Jmlis.utils.collapseWhitespace(dateEl.attr('content') || dateEl.attr('datetime') || dateEl.text())
+      : '';
+    const tags = [];
+    const tagSeen = new Set();
+    for (const a of doc.select('a[href*="/tags/"], a[rel="tag"], .tags a')) {
+      const name = Jmlis.utils.collapseWhitespace(a.text());
+      if (!name || tagSeen.has(name.toLowerCase())) continue;
+      tagSeen.add(name.toLowerCase());
+      tags.push(name);
+    }
+    const stats = {};
+    const viewsEl = doc.selectFirst('[itemprop="interactionCount"], .views, .view-count');
+    const views = viewsEl ? Jmlis.utils.parseCount(viewsEl.attr('content') || viewsEl.text()) : 0;
+    if (views > 0) stats.views = views;
+    const commentsEl = doc.selectFirst('.comments-count, .comment-count');
+    const comments = commentsEl ? Jmlis.utils.parseCount(commentsEl.text()) : 0;
+    if (comments > 0) stats.comments = comments;
+    const likesEl = doc.selectFirst('.rating, .likes-count, .vote-count');
+    const likes = likesEl ? Jmlis.utils.parseCount(likesEl.text()) : 0;
+    if (likes > 0) stats.likes = likes;
     return {
       id,
       title,
       author,
-      audio: safeAudio(audioRaw),
+      audio: audios[0],
+      audios,
       description,
+      uploaded,
+      tags,
+      stats,
+      views,
+      likes: likes > 0 ? String(likes) : '',
     };
   }
 
@@ -334,7 +405,7 @@
     apiVersion: 1,
     key: 'literotica_audio',
     name: 'Literotica Audio',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'asmr',
@@ -343,13 +414,14 @@
     description: '英语原创音声与有声故事，支持排行和搜索',
     homepage: `${HOME}/c/audio-sex-stories`,
     domains: ['literotica.com'],
-    network: { mode: 'browser', origin: HOME, vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: HOME },
+    network: { mode: 'browser', vpnHint: true },
     browseLayout: 'list',
     defaultFeed: 'rank',
     layout: 'list',
     pagination: 'paged',
     detailLayout: 'standard',
+    linkPatterns: ['literotica\\.com/s/([a-z0-9][a-z0-9-]{0,220})(?:/|[?#]|$)'],
+    idPattern: '^[a-z0-9][a-z0-9-]{0,220}$',
     feeds: [
       {
         key: 'rank',
@@ -370,15 +442,19 @@
         const page = Math.max(1, Math.floor(Number(req && req.page) || 1));
         const res = await this.http.get(`${API}/stories/new`, {
           params: {
-            params: JSON.stringify({ category: 39, page, pageSize: 35, language: 1 }),
+            params: JSON.stringify({ category: 39, page, pageSize: 35 }),
           },
         });
         if (res.status < 200 || res.status >= 300) {
           throw Jmlis.error('HTTP', `HTTP ${res.status}`, { statusCode: res.status });
         }
+        const body = String(res.body || '');
+        if (body.length > MAX_BODY_BYTES) {
+          throw Jmlis.error('PARSE', '媒体数据无效');
+        }
         let data;
         try {
-          data = JSON.parse(String(res.body || ''));
+          data = JSON.parse(body);
         } catch (_) {
           throw Jmlis.error('PARSE', '媒体数据无效');
         }
@@ -391,10 +467,10 @@
           throw Jmlis.error('PARSE', '媒体数据无效');
         }
         const items = data.submissions
-          .filter((value) => value && value.type === 'audio' && value.language === 1)
+          .filter((value) => value && value.type === 'audio')
           .map((value) => {
             const rawSlug = String(value.url || '').replace(/^\/?s\//, '').replace(/\/$/, '');
-            return {
+            const item = {
               id: validId(rawSlug),
               title: String(value.title || ''),
               cover: '',
@@ -402,9 +478,17 @@
               uploaded: String(value.date_approve || ''),
               subtitle: String(value.description || ''),
             };
+            if (value.language === 1) item.language = 'en';
+            return item;
           });
         const total = data.meta.submissions_count;
-        return { items, page, total, hasNext: page * 35 < total };
+        return {
+          items,
+          page,
+          total,
+          totalPages: Math.max(1, Math.ceil(total / 35)),
+          hasNext: page * 35 < total,
+        };
       }
 
       if (key !== 'rank') {
@@ -502,21 +586,35 @@
         chapters: null,
         singleChapterId: '_',
       };
-      if (work.author) out.authors = [work.author];
+      if (work.author) {
+        out.authors = [work.author];
+        out.authorSearch = { filters: { author: work.author } };
+      }
+      if (work.uploaded) {
+        out.uploaded = work.uploaded;
+        out.publishedAt = work.uploaded;
+      }
+      if (Array.isArray(work.tags) && work.tags.length) out.tags = work.tags;
+      if (work.views > 0) out.views = work.views;
+      if (work.likes) out.likes = work.likes;
+      if (work.stats && Object.keys(work.stats).length) out.stats = work.stats;
       return out;
     },
 
     async videos(workId) {
       const work = await fetchWork(this, workId);
-      return [
-        {
-          url: work.audio.url,
-          format: work.audio.format,
-          label: '原画',
-          preferred: true,
+      const list = Array.isArray(work.audios) && work.audios.length ? work.audios : [work.audio];
+      return list.map((src, idx) => {
+        const quality = String(src.label || (idx === 0 ? '原画' : src.format.toUpperCase()));
+        return {
+          quality,
+          url: src.url,
+          format: src.format,
+          label: quality,
+          preferred: idx === 0,
           headers: { Referer: `${HOME}/` },
-        },
-      ];
+        };
+      });
     },
   });
 })();

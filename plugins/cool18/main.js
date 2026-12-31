@@ -2,14 +2,47 @@
   const HOME = 'https://www.cool18.com';
   const BOARD = `${HOME}/bbs4/index.php`;
   const ID_RE = /^[1-9]\d{0,12}$/;
-  const CATEGORY_RE = /^[\u3400-\u9fff]{1,20}$/;
+  const CATEGORY_RE = /^[\u3400-\u9fffA-Za-z0-9_+\-·]{1,20}$/;
   const AUTHOR_RE = /\s*作\s*者[：:]\s*([^\s()[\]【】（）]+)/;
   const EPISODE_RE = /第?\s*[0-9０-９一二三四五六七八九十百千万〇零两]+(?:\s*[-~～至到]\s*[0-9０-９一二三四五六七八九十百千万〇零两]+)?\s*[章节回话集部卷篇]?(?:\s*(?:完结|完結|番外|上|中|下))?/;
   const LOGIN_HINT_RE = /金币|登录后|login to|购买/i;
   const COMMENT_LOGIN_RE = /登录后|login to|购买/i;
   const REPLY_PREFIX_RE = /^[\s.·•]*(?:Re:|回复|点赞)/i;
-  const BYTES_RE = /\((\d+)\s*bytes?\)/i;
   const COMMENT_PAGE_SIZE = 20;
+
+  const NAMED_ENTITIES = {
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+    nbsp: ' ',
+    hellip: '…',
+    mdash: '—',
+    ndash: '–',
+    lsquo: '‘',
+    rsquo: '’',
+    ldquo: '“',
+    rdquo: '”',
+    copy: '©',
+    reg: '®',
+    middot: '·',
+  };
+
+  function decodeEntities(raw) {
+    return String(raw == null ? '' : raw).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity) => {
+      const lower = entity.toLowerCase();
+      if (lower.startsWith('#x')) {
+        const code = parseInt(lower.slice(2), 16);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+      }
+      if (lower.startsWith('#')) {
+        const code = parseInt(lower.slice(1), 10);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+      }
+      return Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, lower) ? NAMED_ENTITIES[lower] : match;
+    });
+  }
 
   function idValue(raw) {
     const id = String(raw || '').trim();
@@ -58,8 +91,6 @@
 
       const rawText = Jmlis.utils.collapseWhitespace(a.text());
       if (!rawText) continue;
-      const bm = rawText.match(BYTES_RE);
-      if (bm && Number(bm[1]) < 500) continue;
       if (REPLY_PREFIX_RE.test(rawText)) continue;
 
       seen.add(tid);
@@ -79,7 +110,7 @@
         uploaded: '',
         cover: '',
         language: 'zh',
-        mediaKind: 'novel',
+        mediaType: 'novel',
       });
     }
     return items;
@@ -106,10 +137,11 @@
   }
 
   function stripHtmlToText(rawHtml) {
-    return String(rawHtml || '')
+    const text = String(rawHtml || '')
       .replace(/<br\s*\/?>/gi, '\n')
       .replace(/<\/?(?:p|div|li|blockquote)\b[^>]*>/gi, '\n')
-      .replace(/<[^>]+>/g, ' ')
+      .replace(/<[^>]+>/g, ' ');
+    return decodeEntities(text)
       .replace(/\r\n?/g, '\n')
       .split('\n')
       .map((line) => Jmlis.utils.collapseWhitespace(line))
@@ -118,25 +150,33 @@
       .trim();
   }
 
+  function preservePreText(raw) {
+    return decodeEntities(String(raw == null ? '' : raw))
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .map((line) => line.replace(/[ \t\f\v]+$/g, ''))
+      .join('\n')
+      .replace(/\n{4,}/g, '\n\n\n')
+      .replace(/^\n+|\n+$/g, '');
+  }
+
   Jmlis.register({
     apiVersion: 1,
     key: 'cool18',
     name: '禁忌书屋',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'novel',
     category: 'novel',
     language: 'zh',
     color: '#A83E40',
-    description: '禁忌书屋小说版，支持精华、热门、分类、搜索与正文阅读',
+    description: '禁忌书屋小说版，支持精华、热门、最新、分类、搜索与正文阅读',
     homepage: BOARD,
     domains: ['www.cool18.com'],
     network: { mode: 'native', vpnHint: true },
     browseLayout: 'list',
     account: {
       type: 'cookies',
-      title: '站点账号',
-      required: false,
       loginUrl: BOARD,
       cookieUrl: `${HOME}/`,
       requiredCookies: [],
@@ -150,6 +190,7 @@
     feeds: [
       { key: 'recommend', label: '精华', layout: 'list', pagination: 'paged' },
       { key: 'popular', label: '热门', layout: 'list', pagination: 'paged' },
+      { key: 'latest', label: '最新', layout: 'list', pagination: 'paged' },
       {
         key: 'categories',
         label: '分类',
@@ -181,7 +222,7 @@
         if (u.origin !== HOME || u.pathname !== '/bbs4/index.php') continue;
         if (u.searchParams.get('act') !== 'threadsearch') continue;
         const type = String(u.searchParams.get('type') || '').trim();
-        if (!type || type.length > 20 || seen.has(type)) continue;
+        if (!type || !CATEGORY_RE.test(type) || seen.has(type)) continue;
         seen.add(type);
         out.push({ value: type, label: type });
       }
@@ -197,6 +238,9 @@
       }
       if (feedKey === 'popular') {
         return fetchList(this, req, { app: 'forum', act: 'hot' });
+      }
+      if (feedKey === 'latest') {
+        return fetchList(this, req, { app: 'forum' });
       }
       if (feedKey === 'categories') {
         const cat = String((req.options && req.options.category) || '').trim();
@@ -246,7 +290,7 @@
         cover: '',
         url,
         language: 'zh',
-        mediaKind: 'novel',
+        mediaType: 'novel',
         chapters: null,
         singleChapterId: id,
         tags: [],
@@ -287,35 +331,36 @@
 
       const byId = new Map();
       for (const row of rows) {
-        if (!row || typeof row !== 'object') throw Jmlis.error('PARSE', '评论数据无效');
+        if (!row || typeof row !== 'object') continue;
         const tid = String(row.tid || '').trim();
         const uptid = String(row.uptid || '').trim();
         const rootid = String(row.rootid || '').trim();
         if (!ID_RE.test(tid) || !ID_RE.test(uptid) || rootid !== id || typeof row.subject !== 'string') {
-          throw Jmlis.error('PARSE', '评论数据无效');
+          continue;
         }
         if (tid !== id) byId.set(tid, row);
       }
 
       if (parentId !== id && !byId.has(parentId)) {
-        throw Jmlis.error('NOT_FOUND', '内容不存在');
+        return { items: [], page, hasNext: false };
       }
 
       const children = new Map();
       for (const [tid, row] of byId.entries()) {
         const uptid = String(row.uptid).trim();
-        if (uptid !== id && !byId.has(uptid)) {
-          throw Jmlis.error('PARSE', '评论数据无效');
-        }
+        if (uptid !== id && !byId.has(uptid)) continue;
         const seen = new Set([tid]);
         let cursor = uptid;
+        let validChain = true;
         while (cursor !== id) {
           if (seen.has(cursor) || !byId.has(cursor)) {
-            throw Jmlis.error('PARSE', '评论数据无效');
+            validChain = false;
+            break;
           }
           seen.add(cursor);
           cursor = String(byId.get(cursor).uptid).trim();
         }
+        if (!validChain) continue;
         if (!children.has(uptid)) children.set(uptid, []);
         children.get(uptid).push(row);
       }
@@ -328,17 +373,25 @@
         const cid = String(row.tid).trim();
         let body = stripHtmlToText(row.subject);
         if (Number(row.size) > 0) {
-          const pdoc = await fetchDoc(this, threadUrl(cid));
-          const pre = pdoc.selectFirst('#content-section > pre');
-          if (!pre) {
-            const postEl = pdoc.selectFirst('.post-content');
-            if (postEl && COMMENT_LOGIN_RE.test(postEl.text())) {
-              throw Jmlis.error('LOGIN_REQUIRED', '访问受限');
+          try {
+            const pdoc = await fetchDoc(this, threadUrl(cid));
+            const pre = pdoc.selectFirst('#content-section > pre');
+            if (!pre) {
+              const postEl = pdoc.selectFirst('.post-content');
+              const hint = postEl && COMMENT_LOGIN_RE.test(postEl.text())
+                ? '（此回复需登录后查看完整内容）'
+                : '（该回复完整内容暂不可用）';
+              body = body ? `${body}\n${hint}` : hint;
+            } else {
+              const extra = preservePreText(pre.rawText());
+              if (extra) body = body ? `${body}\n${extra}` : extra;
             }
-            throw Jmlis.error('PARSE', '评论数据无效');
+          } catch (err) {
+            const hint = err && err.code === 'LOGIN_REQUIRED'
+              ? '（此回复需登录后查看完整内容）'
+              : '（该回复完整内容加载失败）';
+            body = body ? `${body}\n${hint}` : hint;
           }
-          const extra = Jmlis.utils.collapseWhitespace(pre.text());
-          if (extra) body = body ? `${body}\n${extra}` : extra;
         }
         if (!body) return null;
 
@@ -347,24 +400,26 @@
           ? new Date(sec * 1000).toISOString()
           : String(row.dateline || '');
         const replyCount = (children.get(cid) || []).length;
-        const item = {
+        return {
           id: cid,
-          author: { name: String(row.username || '') },
+          author: { name: decodeEntities(String(row.username || '')) },
           body,
           date,
           replyCount,
           repliesAvailable: replyCount > 0,
         };
-        if (parentId !== id) item.parentId = parentId;
-        return item;
       });
 
       return {
         items: resolved.filter(Boolean),
         page,
-        total: selected.length,
         hasNext: offset + COMMENT_PAGE_SIZE < selected.length,
       };
+    },
+
+    async logout() {
+      await this.cookies.clear();
+      return { ok: true };
     },
 
     async checkAccount() {

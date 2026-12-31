@@ -93,7 +93,7 @@
     apiVersion: 1,
     key: 'pica',
     name: '哔咔漫画',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'doujin',
@@ -135,10 +135,6 @@
 
     account: {
       type: 'password',
-      title: '哔咔账号',
-      hint: '登录后可浏览排行榜、分区、搜索并阅读多话连载；仅保存登录令牌，过期后请重新登录。',
-      required: true,
-      registerUrl: 'https://manhuabika.com/pregister/?',
       fields: ['username', 'password'],
     },
 
@@ -177,6 +173,7 @@
             key: 'category',
             label: '分区',
             default: '全彩',
+            dynamic: true,
             options: CATEGORY_NAMES.map((c) => ({ value: c, label: c })),
           },
           {
@@ -201,6 +198,7 @@
         key: 'category',
         label: '分区',
         default: '',
+        dynamic: true,
         options: [{ value: '', label: '全部' }].concat(
           CATEGORY_NAMES.map((c) => ({ value: c, label: c }))
         ),
@@ -290,6 +288,18 @@
       }
       if (status !== 200) {
         throw Jmlis.error('HTTP', '哔咔请求失败：HTTP ' + status + ' ' + (json.message || ''), { statusCode: status });
+      }
+      if (json.code !== undefined && Number(json.code) !== 200) {
+        const bizCode = Number(json.code);
+        if (bizCode === 401) {
+          await this.store.remove(STORE_TOKEN);
+          await this.store.remove(LEGACY_STORE_TOKEN);
+          await this.store.flush();
+          throw Jmlis.error('LOGIN_REQUIRED', '哔咔登录状态失效');
+        }
+        throw Jmlis.error('HTTP', '哔咔请求失败：' + (json.message || ('code ' + json.code)), {
+          statusCode: Number.isFinite(bizCode) ? bizCode : status,
+        });
       }
       return json.data || {};
     },
@@ -475,11 +485,41 @@
       };
     },
 
-    async random() {
-      const data = await this._request('comics/random');
-      const list = comicList(data.comics);
-      if (!list.length) throw Jmlis.error('NOT_FOUND', '哔咔随机接口没有返回作品');
-      return String(list[Math.floor(Math.random() * list.length)]._id);
+    async filterOptions(req) {
+      const r = req || {};
+      if (r.filter !== 'category') return [];
+      const fallback = () => {
+        const list = CATEGORY_NAMES.map((c) => ({ value: c, label: c }));
+        return r.scope === 'search' ? [{ value: '', label: '全部' }].concat(list) : list;
+      };
+      try {
+        const data = await this._request('categories');
+        const rows = Array.isArray(data && data.categories) ? data.categories : [];
+        const list = rows
+          .filter((cat) => cat && !cat.isWeb && typeof cat.title === 'string' && cat.title.trim())
+          .map((cat) => {
+            const title = String(cat.title).trim();
+            return { value: title, label: title };
+          });
+        if (!list.length) return fallback();
+        return r.scope === 'search' ? [{ value: '', label: '全部' }].concat(list) : list;
+      } catch (_) {
+        return fallback();
+      }
+    },
+
+    async searchSuggestions(keyword) {
+      const kw = String(keyword || '').trim().toLowerCase();
+      try {
+        const data = await this._request('keywords');
+        const list = Array.isArray(data && data.keywords) ? data.keywords : [];
+        const filtered = kw
+          ? list.filter((k) => typeof k === 'string' && k.toLowerCase().indexOf(kw) >= 0)
+          : list.filter((k) => typeof k === 'string');
+        return filtered.slice(0, 10).map((k) => ({ keyword: k, label: k }));
+      } catch (_) {
+        return [];
+      }
     },
 
     async _episodes(id) {
@@ -569,12 +609,37 @@
           ? { namespace: ns, label, tags: list.map((name) => ({ name: String(name), keyword: String(name) })) }
           : null;
 
+      const viewsCount = Number(c.totalViews !== undefined ? c.totalViews : c.viewsCount) || 0;
+      const likesCount = Number(c.totalLikes !== undefined ? c.totalLikes : c.likesCount) || 0;
+      const commentsCount = Number(c.totalComments || c.commentsCount) || 0;
+      const creator = c._creator && typeof c._creator === 'object' ? c._creator : null;
+      const authorKeyword = String(c.author || (creator && creator.name) || '').trim();
+      const authorSearch = authorKeyword ? { keyword: authorKeyword } : undefined;
+      const authorName = String((creator && creator.name) || c.author || '').trim();
+      const authorAvatar = creator && creator.avatar ? imageUrl(creator.avatar) : '';
+      const author = authorName
+        ? {
+            name: authorName,
+            avatar: authorAvatar || undefined,
+            search: authorSearch,
+          }
+        : undefined;
+
       return Object.assign(item, {
         url: '',
         authors: [c.author, c.chineseTeam].filter(Boolean).map(String),
+        author,
+        authorSearch,
         description: String(c.description || '').trim(),
         uploaded: String(c.updated_at || c.created_at || '').slice(0, 10),
-        comments: Number(c.totalComments || c.commentsCount) || null,
+        likes: String(likesCount),
+        stats: {
+          views: viewsCount || undefined,
+          likes: likesCount || undefined,
+          comments: commentsCount || undefined,
+        },
+        isLiked: Boolean(c.isLiked),
+        isFavorited: Boolean(c.isFavourite),
         tags: [makeGroup('categories', '分区', c.categories), makeGroup('tags', '标签', c.tags)].filter(Boolean),
         chapters: chapters.length > 1 ? chapters : null,
         singleChapterId: chapters.length === 1 ? chapters[0].id : '1',

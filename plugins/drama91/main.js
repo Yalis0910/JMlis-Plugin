@@ -15,6 +15,8 @@
   const SORT_OPTIONS = [
     { value: 'hot', label: '热门' },
     { value: 'new', label: '最新' },
+    { value: 'score', label: '高分推荐' },
+    { value: 'collect', label: '收藏' },
   ];
   const CHANNEL_MAP = {
     duanju: 'duanju',
@@ -182,22 +184,25 @@
         u && u.pathname.startsWith(path)
           ? /^([1-9]\d*)\/$/.exec(u.pathname.slice(path.length))
           : null;
-      if (!u || linkId(u.href) !== id || !ep) {
-        throw Jmlis.error('PARSE', 'AI短剧详情解析失败');
-      }
-      if (!seen.has(ep[1])) {
-        seen.add(ep[1]);
-        chapters.push({ id: ep[1], title: `第${ep[1]}集` });
-      }
+      if (!u || linkId(u.href) !== id || !ep) continue;
+      if (seen.has(ep[1])) continue;
+      seen.add(ep[1]);
+      const rawText = Jmlis.utils.collapseWhitespace(a.text());
+      const title = rawText || `第${ep[1]}集`;
+      const durEl = a.selectFirst('.ep-dur, .duration, .time');
+      const duration = durEl ? Jmlis.utils.collapseWhitespace(durEl.text()) : '';
+      const isVip = Boolean(
+        a.selectFirst('.vip, .lock, .is-vip, .badge-vip') ||
+        /\bvip\b|会员|付费/i.test(a.attr('class') || '') ||
+        /\bvip\b|会员|付费/i.test(rawText)
+      );
+      const chapter = { id: ep[1], title, mediaType: 'video' };
+      if (duration) chapter.duration = duration;
+      if (isVip) chapter.locked = true;
+      chapters.push(chapter);
     }
     chapters.sort((a, b) => Number(a.id) - Number(b.id));
-    const count = /共\s*(\d+)\s*集/.exec(nodeText(doc.selectFirst('.ep-panel .sec-head')));
-    if (
-      !count ||
-      chapters.length !== Number(count[1]) ||
-      !chapters.length ||
-      chapters.some((c, i) => Number(c.id) !== i + 1)
-    ) {
+    if (!chapters.length) {
       throw Jmlis.error('PARSE', 'AI短剧详情解析失败');
     }
     return chapters;
@@ -207,7 +212,7 @@
     apiVersion: 1,
     key: 'drama91',
     name: '91短剧',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'aiDrama',
@@ -224,16 +229,7 @@
       keyBase64: 'ZjVkOTY1ZGY3NTMzNjI3MA==',
       ivBase64: 'OTdiNjAzOTRhYmMyZmJlMQ==',
     },
-    network: { mode: 'native', origin: BASE, vpnHint: true },
-    media: {
-      mode: 'native',
-      scope: 'session',
-      origin: BASE,
-      requestHeaders: {
-        'x-cdn-auth': { scope: 'playback-origin' },
-        'x-cdn-app': { scope: 'playback-origin' },
-      },
-    },
+    network: { mode: 'native', vpnHint: true },
     defaultFeed: 'recommend',
     layout: 'grid',
     pagination: 'infinite',
@@ -273,7 +269,7 @@
         const sort = options.sort || 'hot';
         if (
           !['duanju', 'manju', 'zhenrenju', 'shipin'].includes(category) ||
-          !['hot', 'new'].includes(sort)
+          !['hot', 'new', 'score', 'collect'].includes(sort)
         ) {
           throw Jmlis.error('CONFIG', 'AI短剧列表选项无效');
         }
@@ -322,22 +318,33 @@
       const names = main.select('.d-tags a').map((a) => nodeText(a)).filter(Boolean);
       const meta = new Map(
         main.select('.work-meta > div').map((row) => [
-          nodeText(row.selectFirst('dt')),
-          nodeText(row.selectFirst('dd')),
+          Jmlis.utils.collapseWhitespace(nodeText(row.selectFirst('dt'))),
+          Jmlis.utils.collapseWhitespace(nodeText(row.selectFirst('dd'))),
         ])
       );
-      return {
+      const author = String(
+        data.author || data.creator || meta.get('作者') || meta.get('UP主') || ''
+      ).trim();
+      const viewsRaw = data.views != null ? data.views : (meta.get('热度') || meta.get('播放') || '');
+      const views = Jmlis.utils.parseCount(viewsRaw);
+      const likesNum = data.likesNum != null && Number.isFinite(Number(data.likesNum)) && Number(data.likesNum) > 0
+        ? Math.floor(Number(data.likesNum))
+        : Jmlis.utils.parseCount(meta.get('点赞') || '');
+      const uploaded = String(data.time || meta.get('发布') || meta.get('更新') || '').trim();
+      const stats = {};
+      if (Number.isFinite(views) && views > 0) stats.views = Math.floor(views);
+      if (Number.isFinite(likesNum) && likesNum > 0) stats.likes = Math.floor(likesNum);
+      const detail = {
         id,
         title,
         url: BASE + path,
         cover: imageUrl(main.selectFirst('.d-poster img')),
         coverAspect: COVER_ASPECT,
         description: nodeText(main.selectFirst('#viBody')),
-        authors: [],
+        authors: author ? [author] : [],
+        authorSearch: author ? { keyword: author } : null,
         rating: parseFloat(nodeText(main.selectFirst('.rv'))) || null,
-        views: Jmlis.utils.parseCount(meta.get('热度') || ''),
-        likes: Number(data.likesNum) || null,
-        uploaded: meta.get('发布') || '',
+        mediaType: 'video',
         tags: [
           {
             namespace: 'tag',
@@ -348,6 +355,11 @@
         chapters: parseEpisodes(doc, id, path),
         related: parseCards(main.selectFirst('.section')).filter((item) => item.id !== id),
       };
+      if (uploaded) detail.uploaded = uploaded;
+      if (Number.isFinite(views) && views > 0) detail.views = Math.floor(views);
+      if (Number.isFinite(likesNum) && likesNum > 0) detail.likes = String(Math.floor(likesNum));
+      if (Object.keys(stats).length) detail.stats = stats;
+      return detail;
     },
 
     async videos(value, episodeId = '_') {
@@ -368,6 +380,9 @@
           },
         }
       );
+      if (response.status === 401 || response.status === 403) {
+        throw Jmlis.error('LOGIN_REQUIRED', '需要登录或开通会员后观看', { statusCode: response.status });
+      }
       if (response.status < 200 || response.status >= 300) {
         throw Jmlis.error('HTTP', `HTTP ${response.status}`, { statusCode: response.status });
       }
@@ -379,18 +394,17 @@
       }
       const data = result && result.data;
       if (!result || result.status !== 1 || !data) {
-        throw Jmlis.error('NOT_FOUND', 'AI短剧该分集暂无可用播放地址');
+        const msg = String((result && result.msg) || '');
+        if (/登录|登入|login|unauthorized|vip|会员|付费|权限/i.test(msg)) {
+          throw Jmlis.error('LOGIN_REQUIRED', msg || '需要登录或开通会员后观看');
+        }
+        throw Jmlis.error('NOT_FOUND', msg || 'AI短剧该分集暂无可用播放地址');
       }
       if (
         String(data.id) !== numericId ||
         String(data.n !== undefined && data.n !== null ? data.n : data.ep) !== ep ||
         data.manifest_method !== 'GET'
       ) {
-        throw Jmlis.error('PARSE', '媒体数据无效');
-      }
-      const raw = data.streams && data.streams.main;
-      const target = typeof raw === 'string' ? Jmlis.url.parse(raw) : null;
-      if (!target || !/^https?:$/.test(target.protocol) || target.username || target.password) {
         throw Jmlis.error('PARSE', '媒体数据无效');
       }
       const headers = { Referer: `${BASE}/` };
@@ -406,17 +420,35 @@
         headers['x-cdn-auth'] = data.cdn.authValue;
         headers['x-cdn-app'] = String(data.cdn.app);
       }
-      const fallbacks = FALLBACK_HOSTS[target.hostname];
-      const source = {
-        quality: '0',
-        label: '原画',
-        url: target.href,
-        headers,
-        preferred: true,
-        format: 'hls',
+      const streamsObj = data.streams && typeof data.streams === 'object' ? data.streams : {};
+      const candidates = [];
+      const addStream = (lineKey, rawUrl) => {
+        if (typeof rawUrl !== 'string' || !rawUrl.trim()) return;
+        const target = Jmlis.url.parse(rawUrl.trim());
+        if (!target || target.protocol !== 'https:' || target.username || target.password) return;
+        if (candidates.some((c) => c.target.href === target.href)) return;
+        candidates.push({ lineKey, target });
       };
-      if (Array.isArray(fallbacks) && fallbacks.length) source.fallbackHosts = fallbacks;
-      return [source];
+      addStream('main', streamsObj.main);
+      for (const [k, v] of Object.entries(streamsObj)) {
+        if (k !== 'main') addStream(k, v);
+      }
+      if (!candidates.length) {
+        throw Jmlis.error('PARSE', '媒体数据无效');
+      }
+      return candidates.map((cand, idx) => {
+        const fallbacks = FALLBACK_HOSTS[cand.target.hostname];
+        const source = {
+          quality: '0',
+          label: idx === 0 ? '原画' : `备用线路 ${idx}`,
+          url: cand.target.href,
+          headers,
+          format: /\.mp4(?:$|\?)/i.test(cand.target.pathname) ? 'mp4' : 'hls',
+        };
+        if (idx === 0) source.preferred = true;
+        if (Array.isArray(fallbacks) && fallbacks.length) source.fallbackHosts = fallbacks;
+        return source;
+      });
     },
   });
 })();

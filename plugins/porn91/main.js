@@ -3,8 +3,8 @@
   const ORIGIN = 'https://91porn.com';
   const DOMAIN = '91porn.com';
   const ID_RE = /^[a-zA-Z0-9]{5,64}$/;
-  const CATEGORY_WHITELIST_RE = /^(?:ori|hot|top|long|longer|tf|rf|hd|md|mf)$/;
-  const CATEGORY_VALUE_RE = /^category=(?:ori|hot|top|long|longer|tf|rf|hd|md|mf)&viewtype=basic(?:&m=-1)?$/;
+  const CATEGORY_SLUG_RE = /^[a-z0-9_-]{1,32}$/i;
+  const CATEGORY_VALUE_RE = /^category=[a-z0-9_-]{1,32}&viewtype=basic(?:&m=-?\d+)?$/i;
 
   function isPublicHost(host) {
     const h = String(host || '').trim().toLowerCase();
@@ -44,11 +44,28 @@
     return u;
   }
 
-  function mediaUrl(value) {
+  function mediaEntry(value) {
     const s = safeHttps(value, BASE);
-    if (!s) return '';
+    if (!s) return null;
     const u = Jmlis.url.parse(s, BASE);
-    return u && /\.mp4$/i.test(u.pathname) ? u.href : '';
+    if (!u || !/\.(?:mp4|m3u8)$/i.test(u.pathname)) return null;
+    return {
+      url: u.href,
+      format: /\.m3u8$/i.test(u.pathname) ? 'hls' : 'mp4',
+    };
+  }
+
+  function parseQualityLabel(sourceEl, url) {
+    const raw = [
+      sourceEl ? sourceEl.attr('label') : '',
+      sourceEl ? sourceEl.attr('res') : '',
+      sourceEl ? sourceEl.attr('size') : '',
+      url || '',
+    ].join(' ');
+    const m = /(?:^|[^\d])(2160|1440|1080|720|540|480|360|240)p?(?:[^\d]|$)/i.exec(raw);
+    if (m) return { quality: `${m[1]}p`, label: `${m[1]}P` };
+    if (/\.m3u8(?:[?#]|$)/i.test(String(url || ''))) return { quality: 'auto', label: 'HLS' };
+    return { quality: 'auto', label: '原画' };
   }
 
   function validId(id) {
@@ -357,17 +374,21 @@
     apiVersion: 1,
     key: 'porn91',
     name: '91视频',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'adult',
     language: 'zh',
     color: '#D81B60',
-    description: '成人视频社区，支持推荐、分类、搜索、评论和原画播放',
+    description: '成人视频社区，支持推荐、分类、搜索、评论与原生/网页播放',
     homepage: BASE,
     domains: [DOMAIN],
-    network: { mode: 'browser', origin: 'https://91porn.com', vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: ORIGIN },
+    network: { mode: 'browser', vpnHint: true },
+    account: {
+      type: 'cookies',
+      loginUrl: `${BASE}/login.php`,
+      cookieUrl: `${BASE}/`,
+    },
     imageHeaders: { Referer: `${BASE}/` },
     linkPatterns: ['91porn\\.com/view_video\\.php\\?(?:[^#]*&)?viewkey=([a-zA-Z0-9]{5,64})(?:&|#|$)'],
     idPattern: '^[a-zA-Z0-9]{5,64}$',
@@ -407,9 +428,10 @@
         const u = parseSiteUrl(a.attr('href'), BASE);
         const label = Jmlis.utils.collapseWhitespace(a.text());
         const cat = u ? (u.searchParams.get('category') || '') : '';
-        if (!u || u.pathname !== '/v.php' || !CATEGORY_WHITELIST_RE.test(cat) || !label) continue;
+        if (!u || u.pathname !== '/v.php' || !CATEGORY_SLUG_RE.test(cat) || !label) continue;
         const params = { category: cat, viewtype: 'basic' };
-        if (u.searchParams.get('m') === '-1') params.m = '-1';
+        const mVal = u.searchParams.get('m');
+        if (mVal && /^-?\d+$/.test(mVal)) params.m = mVal;
         const value = Jmlis.url.buildQuery(params);
         if (!seen.has(value)) {
           seen.add(value);
@@ -444,7 +466,7 @@
     async detail(value) {
       const id = validId(value);
       const url = `${BASE}/view_video.php?viewkey=${id}`;
-      const { doc } = await getPage(this, url);
+      const { html, doc } = await getPage(this, url);
       const meta = (key) => {
         const el = doc.selectFirst(`meta[property="og:${key}"]`);
         return el ? el.attr('content').trim() : '';
@@ -461,9 +483,46 @@
       );
       if (!title || !cover) throw Jmlis.error('PARSE', '成人视频详情解析失败');
       const descEl = doc.selectFirst('#v_desc');
-      const authorEl = doc.selectFirst('#videodetails-content a[href*="UID="] .title');
-      const author = authorEl ? Jmlis.utils.collapseWhitespace(authorEl.text()) : '';
-      return {
+      const authorLinkEl = doc.selectFirst('#videodetails-content a[href*="UID="]');
+      const authorTitleEl = authorLinkEl ? (authorLinkEl.selectFirst('.title') || authorLinkEl) : null;
+      const author = authorTitleEl ? Jmlis.utils.collapseWhitespace(authorTitleEl.text()) : '';
+      const authorUrl = authorLinkEl ? parseSiteUrl(authorLinkEl.attr('href'), BASE) : null;
+      const authorUid = authorUrl ? (authorUrl.searchParams.get('UID') || '').trim() : '';
+
+      const detailsContainer = doc.selectFirst('#videodetails-content, #videodetails');
+      const detailsText = detailsContainer ? detailsContainer.text() : '';
+      const durMatch = /(?:时长|長度|长度|Duration)\s*[:：]?\s*(\d+:\d+(?::\d+)?)/i.exec(detailsText);
+      const duration = durMatch ? durMatch[1] : '';
+      const dateMatch = /\b(\d{4}-\d{2}-\d{2})\b/.exec(detailsText);
+      const uploaded = dateMatch ? dateMatch[1] : '';
+      const viewsMatch = /(?:查看|观看|觀看|热度|熱度|Views?)\s*[:：]?\s*([\d,.]+[kKmMwW万萬]?)/i.exec(detailsText);
+      const views = viewsMatch ? Jmlis.utils.parseCount(viewsMatch[1]) : undefined;
+      const likesMatch = /(?:点赞|點讚|收藏|喜欢|喜歡|Favorites?|Likes?)\s*[:：]?\s*([\d,.]+[kKmMwW万萬]?)/i.exec(detailsText);
+      const likes = likesMatch ? String(likesMatch[1]).replace(/,/g, '') : undefined;
+
+      const tags = [];
+      const seenTags = new Set();
+      const addTag = (raw) => {
+        const name = Jmlis.utils.collapseWhitespace(String(raw || ''));
+        if (name && name.length <= 64 && !seenTags.has(name)) {
+          seenTags.add(name);
+          tags.push({ name, keyword: name });
+        }
+      };
+      for (const a of doc.select('#videodetails-content a[href*="search_id="], #videodetails-content a[href*="search_type="], .video-info-span a[href*="search_id="]')) {
+        addTag(a.text());
+      }
+      if (!tags.length) {
+        const kwMeta = doc.selectFirst('meta[name="keywords"]');
+        if (kwMeta) {
+          for (const part of String(kwMeta.attr('content') || '').split(',')) addTag(part);
+        }
+      }
+
+      const stats = {};
+      if (Number.isFinite(views) && views >= 0) stats.views = views;
+      if (likes !== undefined) stats.likes = likes;
+      const detailObj = {
         id,
         title,
         cover,
@@ -472,11 +531,27 @@
         description: descEl ? descEl.text() : '',
         authors: author ? [author] : [],
         uploader: author,
-        tags: [],
+        duration,
+        uploaded,
+        tags: tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [],
         chapters: null,
         singleChapterId: id,
         related: parseCards(doc).filter((item) => item.id !== id),
       };
+      if (Number.isFinite(views) && views >= 0) detailObj.views = views;
+      if (likes !== undefined) detailObj.likes = likes;
+      if (Object.keys(stats).length) detailObj.stats = stats;
+      if (author) {
+        detailObj.authorSearch = { keyword: author };
+        const profile = { name: author, search: { keyword: author } };
+        if (authorUid) profile.handle = authorUid;
+        detailObj.author = profile;
+      }
+      if (!detailObj.duration) {
+        const fallbackDur = /<span[^>]*class=["'][^"']*duration[^"']*["'][^>]*>([^<]+)<\/span>/i.exec(html);
+        if (fallbackDur) detailObj.duration = Jmlis.utils.collapseWhitespace(fallbackDur[1]);
+      }
+      return detailObj;
     },
 
     async comments(value, req = {}) {
@@ -500,7 +575,12 @@
       }
       const maxPageMatch = /max_page\s*:\s*(\d+)/.exec(detail.html);
       const maxPage = maxPageMatch ? Number(maxPageMatch[1]) : NaN;
-      if (!vid) return { items: [], page, hasNext: false };
+      const totalMatch = /(?:共\s*([\d,]+)\s*(?:条|個|个)?\s*(?:评论|評論|留言))|(([\d,]+)\s*comments?\b)/i.exec(detail.html);
+      const parsedTotal = totalMatch
+        ? Number((totalMatch[1] || totalMatch[3] || '').replace(/,/g, ''))
+        : NaN;
+      const total = Number.isFinite(parsedTotal) && parsedTotal >= 0 ? parsedTotal : undefined;
+      if (!vid) return { items: [], page, hasNext: false, total };
 
       const res = this.http.ensureOk(await this.http.get(`${BASE}/show_comments2.php`, {
         params: { VID: vid, start: page, comment_per_page: 20 },
@@ -519,6 +599,12 @@
         const body = extractCommentBody(content.__raw, cid, url);
         if (!body) continue;
         const authorEl = row.selectFirst('td > a');
+        const rowText = row.text();
+        const dateEl = row.selectFirst('.comment-date, .comment_time, .time, .date, span.small');
+        const dateText = dateEl ? Jmlis.utils.collapseWhitespace(dateEl.text()) : '';
+        const dateMatch = /(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?::\d{2})?)?|\d+\s*(?:秒|分钟|分鐘|小时|小時|天|周|週|月|年|seconds?|minutes?|hours?|days?|weeks?|months?|years?)\s*(?:前|ago))/i.exec(dateText || rowText);
+        const likeEl = row.selectFirst('.comment_vote, .comment-vote, .likes, .vote-count, a[href*="vote"]');
+        const likeVal = likeEl ? (parseInt(String(likeEl.text()).replace(/[^\d]/g, ''), 10) || 0) : 0;
         seen.add(cid);
         items.push({
           id: cid,
@@ -527,8 +613,8 @@
             avatar: '',
           },
           body,
-          date: '',
-          likes: 0,
+          date: dateMatch ? Jmlis.utils.collapseWhitespace(dateMatch[1]) : '',
+          likes: Math.max(0, likeVal),
           replyCount: 0,
           repliesAvailable: false,
           replies: [],
@@ -538,7 +624,7 @@
         throw Jmlis.error('PARSE', '评论数据无效');
       }
       if (!items.length && !(Number.isFinite(maxPage) && page > maxPage)) {
-        return { items: [], page, hasNext: false };
+        return { items: [], page, hasNext: false, total };
       }
       let previous = [];
       if (req.cursor) {
@@ -555,32 +641,87 @@
         items: fresh,
         page,
         hasNext,
+        total,
         cursor: hasNext ? JSON.stringify({ work, page: page + 1, ids: [...previous, ...fresh.map((x) => x.id)] }) : null,
       };
     },
 
     async videos(value) {
       const referer = `${BASE}/view_video.php?viewkey=${validId(value)}`;
-      const { html } = await getPage(this, referer);
-      const block = /document\.write\(\s*strencode2\(\s*["']((?:%[0-9a-f]{2})+)["']\s*\)\s*\)/i.exec(html);
-      if (!block || block[1].length > 16384) {
-        throw Jmlis.error('UNSUPPORTED', '此影片没有可用的 MP4 清晰度');
-      }
-      const decoded = block[1].replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
-      const doc = await Jmlis.html.parse(decoded);
-      const sourceEl = doc.selectFirst('source[src]');
-      const url = sourceEl ? mediaUrl(sourceEl.attr('src')) : '';
-      if (!url) throw Jmlis.error('UNSUPPORTED', '此影片没有可用的 MP4 清晰度');
-      return [
-        {
-          quality: 0,
-          label: '原画',
-          format: 'mp4',
-          url,
-          preferred: true,
+      const { html, doc } = await getPage(this, referer);
+      const out = [];
+      const seen = new Set();
+      const pushCandidate = (rawUrl, sourceEl) => {
+        const entry = mediaEntry(rawUrl);
+        if (!entry || seen.has(entry.url)) return;
+        seen.add(entry.url);
+        const qInfo = parseQualityLabel(sourceEl, entry.url);
+        out.push({
+          quality: qInfo.quality,
+          label: qInfo.label,
+          format: entry.format,
+          url: entry.url,
           headers: { Referer: referer },
-        },
-      ];
+        });
+      };
+
+      const strencodeRe = /document\.write\(\s*strencode2\(\s*["']((?:%[0-9a-f]{2})+)["']\s*\)\s*\)/gi;
+      let sm;
+      while ((sm = strencodeRe.exec(html)) !== null) {
+        if (sm[1].length > 32768) continue;
+        const decoded = sm[1].replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+        const decodedDoc = await Jmlis.html.parse(decoded);
+        for (const el of decodedDoc.select('source[src]')) {
+          pushCandidate(el.attr('src'), el);
+        }
+        for (const el of decodedDoc.select('video[src]')) {
+          pushCandidate(el.attr('src'), el);
+        }
+      }
+
+      for (const el of doc.select('video source[src], source[src]')) {
+        pushCandidate(el.attr('src'), el);
+      }
+      for (const el of doc.select('video[src]')) {
+        pushCandidate(el.attr('src'), el);
+      }
+
+      if (!out.length) {
+        throw Jmlis.error('UNSUPPORTED', '此影片没有可用的播放地址');
+      }
+      out[0].preferred = true;
+      return out;
+    },
+
+    async webVideo(value) {
+      return {
+        url: `${BASE}/view_video.php?viewkey=${validId(value)}`,
+        navigationDomains: [DOMAIN],
+      };
+    },
+
+    async checkAccount() {
+      try {
+        const cookieStr = (this.cookies && await this.cookies.get(`${BASE}/`)) || '';
+        if (!cookieStr || !String(cookieStr).trim()) {
+          return { loggedIn: false };
+        }
+        const { doc } = await getPage(this, `${BASE}/`);
+        const logoutEl = doc.selectFirst('a[href*="logout.php"]');
+        if (!logoutEl) return { loggedIn: false };
+        const profileEl = doc.selectFirst('a[href*="my_profile"], a[href*="uprofile.php"]');
+        const username = profileEl ? Jmlis.utils.collapseWhitespace(profileEl.text()) : '';
+        return { loggedIn: true, username: username || undefined };
+      } catch (_) {
+        return { loggedIn: false };
+      }
+    },
+
+    async logout() {
+      if (this.cookies && typeof this.cookies.clear === 'function') {
+        await this.cookies.clear();
+      }
+      return { ok: true };
     },
   });
 })();

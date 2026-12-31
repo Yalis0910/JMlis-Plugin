@@ -1,6 +1,6 @@
 /*
  * Pixiv plugin for JMlis (apiVersion: 1).
- * Uses verified website JSON endpoints; static illustrations and manga only (ugoira rejected).
+ * Uses verified website JSON endpoints; supports illustrations, manga, ugoira (first frame) and novels.
  * Optional Cookie account (PHPSESSID) unlocks personalized recommendations, R-18, likes and bookmarks.
  */
 (() => {
@@ -28,6 +28,7 @@
     default: 'all',
     options: [
       { value: 'all', label: '站点默认' },
+      { value: 'safe', label: '全年龄' },
       { value: 'r18', label: 'R-18' },
     ],
   };
@@ -87,6 +88,34 @@
     return id;
   }
 
+  function parseWorkId(value) {
+    const raw = String(value == null ? '' : value).trim();
+    const novelPrefix = /^novel:([1-9]\d{0,11})$/.exec(raw);
+    if (novelPrefix) return { isNovel: true, id: novelPrefix[1] };
+    const novelLink = /novel\/show\.php\?[^#]*?id=([1-9]\d{0,11})/.exec(raw);
+    if (novelLink) return { isNovel: true, id: novelLink[1] };
+    if (ID_RE.test(raw)) return { isNovel: false, id: raw };
+    throw Jmlis.error('NOT_FOUND', 'Pixiv 作品编号无效');
+  }
+
+  function extractTagTranslation(t) {
+    const tr = t && t.translation;
+    if (typeof tr === 'string') return tr.trim();
+    if (tr && typeof tr === 'object') {
+      const val = tr.zh || tr['zh-cn'] || tr['zh_cn'] || tr['zh-tw'] || tr.en || '';
+      if (typeof val === 'string' && val.trim()) return val.trim();
+    }
+    return '';
+  }
+
+  function safeImageUrl(value) {
+    try {
+      return value ? imageUrl(value) : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   function pageNumber(value) {
     const page = Number(value === undefined ? 1 : value);
     if (!Number.isSafeInteger(page) || page < 1) {
@@ -132,9 +161,23 @@
   }
 
   function isVisible(work, content) {
+    const t = workType(work);
+    const typeOk = content === 'manga' ? t === 1 : (t === 0 || t === 2);
     return Boolean(
       work &&
-      workType(work) === (content === 'manga' ? 1 : 0) &&
+      typeOk &&
+      !work.isMasked &&
+      !work.is_masked &&
+      !work.isAdContainer &&
+      /^\d+$/.test(String(work.id || work.illust_id || ''))
+    );
+  }
+
+  function isAnyVisible(work) {
+    const t = workType(work);
+    return Boolean(
+      work &&
+      (t === 0 || t === 1 || t === 2) &&
       !work.isMasked &&
       !work.is_masked &&
       !work.isAdContainer &&
@@ -171,18 +214,21 @@
 
   function toItem(work, ranking) {
     const isRanking = Boolean(ranking);
+    const t = workType(work);
     const author = String(work.userName || work.user_name || '');
+    const authorHandle = work.userAccount
+      ? String(work.userAccount)
+      : (work.userId ? String(work.userId) : undefined);
     const avatarRaw = work.profileImageUrl || work.profile_img || '';
-    let avatar = '';
-    if (avatarRaw) {
-      try { avatar = imageUrl(avatarRaw); } catch (_) {}
-    }
+    const avatar = safeImageUrl(avatarRaw);
     const rawW = Number(work.width);
     const rawH = Number(work.height);
     const aspect = (rawW > 0 && rawH > 0)
       ? Math.max(0.25, Math.min(4.0, rawW / rawH))
       : (!isRanking ? 1 : null);
     const cover = imageUrl(work.url);
+    const rb = ratingBadge(work);
+    const badge = t === 2 ? (rb ? rb + ' · 动图' : '动图') : rb;
     const item = {
       id: idValue(work.id || work.illust_id),
       title: String(work.title || ''),
@@ -192,6 +238,7 @@
       author: author
         ? {
             name: author,
+            handle: authorHandle,
             avatar: avatar || undefined,
             search: { keyword: author },
           }
@@ -200,8 +247,8 @@
       detailLayout: 'gallery',
       media: [{ type: 'image', url: cover, preview: cover, aspect: aspect || undefined }],
       pages: Number(work.pageCount || work.illust_page_count) || 0,
-      category: workType(work) === 1 ? '漫画' : '插画',
-      badge: ratingBadge(work),
+      category: t === 1 ? '漫画' : t === 2 ? '动图' : '插画',
+      badge,
       tags: Array.isArray(work.tags) ? work.tags.map(String) : [],
     };
     if (isRanking) {
@@ -211,17 +258,50 @@
     return item;
   }
 
+  function toNovelItem(novel) {
+    const id = idValue(novel.id);
+    const author = String(novel.userName || '');
+    const authorHandle = novel.userId ? String(novel.userId) : undefined;
+    const avatar = safeImageUrl(novel.profileImageUrl || '');
+    const cover = safeImageUrl(novel.url || '');
+    const bookmarks = Number(novel.bookmarkCount) || 0;
+    const item = {
+      id: 'novel:' + id,
+      mediaType: 'novel',
+      title: String(novel.title || ''),
+      subtitle: author || String(novel.seriesTitle || ''),
+      cover: cover || undefined,
+      authors: author ? [author] : [],
+      author: author
+        ? {
+            name: author,
+            handle: authorHandle,
+            avatar: avatar || undefined,
+            search: { keyword: author },
+          }
+        : undefined,
+      category: '小说',
+      badge: ratingBadge(novel),
+      uploaded: novel.createDate || undefined,
+      tags: Array.isArray(novel.tags) ? novel.tags.map(String) : [],
+      likes: bookmarks > 0 ? String(bookmarks) : undefined,
+      stats: bookmarks > 0 ? { bookmarks } : undefined,
+    };
+    return item;
+  }
+
   Jmlis.register({
     apiVersion: 1,
     key: 'pixiv',
     name: 'Pixiv',
-    version: '1.1.0',
-    minAppVersion: '3.0.0',
-    type: 'comic',
-    category: 'other',
+    version: '1.1.2',
+    minAppVersion: '3.1.1',
+    type: 'mixed',
+    mediaTypes: ['comic', 'novel'],
+    category: 'illustration',
     language: 'multi',
     color: '#0096FA',
-    description: '插画与漫画社区，支持个性化推荐、排行、搜索和多页原图阅读',
+    description: '插画、漫画、动图与小说社区，支持个性化推荐、排行、搜索、收藏夹和多页原图阅读',
     homepage: HOME,
     domains: ['pixiv.net', 'www.pixiv.net', 'accounts.pixiv.net', 'pximg.net', 'i.pximg.net', 's.pximg.net'],
     linkPatterns: [
@@ -229,8 +309,9 @@
       'pixiv\\.net/(?:member_illust|i)\\.php\\?[^#]*?illust_id=(\\d+)',
       'pixiv\\.net/i/(\\d+)',
       'pixiv\\.net/(?:[a-z]{2}/)?artworks\\?[^#]*?illust_id=(\\d+)',
+      'pixiv\\.net/(novel/show\\.php\\?[^#]*?id=\\d+)',
     ],
-    idPattern: '^(?:pixiv)?([1-9]\\d{0,11})$',
+    idPattern: '^(?:pixiv)?((?:novel:)?[1-9]\\d{0,11})$',
     imageHeaders: { Referer: HOME + '/' },
     network: {
       mode: 'native',
@@ -257,9 +338,6 @@
 
     account: {
       type: 'cookies',
-      title: 'Pixiv 账号',
-      hint: '登录可获得个性化推荐、点赞与收藏；R-18 内容需开启显示权限。Cookie 仅保存在本机。',
-      required: false,
       loginUrl: 'https://accounts.pixiv.net/login?return_to=https%3A%2F%2Fwww.pixiv.net%2F',
       cookieUrl: HOME + '/',
       requiredCookies: ['PHPSESSID'],
@@ -271,12 +349,14 @@
     detailLayout: 'gallery',
     browseLayout: 'grid',
     feeds: [
-      { key: 'recommended', label: '推荐', layout: 'masonry', pagination: 'infinite', options: [contentOption, ratingOption] },
+      { key: 'recommended', label: '推荐', mediaType: 'comic', layout: 'masonry', pagination: 'infinite', detailLayout: 'gallery', options: [contentOption, ratingOption] },
       {
         key: 'ranking',
         label: '排行榜',
+        mediaType: 'comic',
         layout: 'masonry',
         pagination: 'infinite',
+        detailLayout: 'gallery',
         options: [
           contentOption,
           ratingOption,
@@ -287,9 +367,23 @@
             options: [
               { value: 'daily', label: '每日' },
               { value: 'weekly', label: '每周' },
+              { value: 'monthly', label: '每月' },
+              { value: 'rookie', label: '新人' },
+              { value: 'original', label: '原创' },
+              { value: 'male', label: '男性向' },
+              { value: 'female', label: '女性向' },
+              { value: 'weekly_r18', label: '每周 R-18' },
             ],
           },
         ],
+      },
+      {
+        key: 'novel',
+        label: '小说',
+        mediaType: 'novel',
+        layout: 'list',
+        pagination: 'infinite',
+        options: [ratingOption],
       },
     ],
 
@@ -363,37 +457,22 @@
       return path === '/ranking.php' ? data : data.body;
     },
 
-    async _requireLogin() {
+    async _userId() {
       const cookies = await readCookies(this, HOME + '/');
-      if (!SESSION_RE.test(cookies.PHPSESSID || '')) {
+      const session = cookies.PHPSESSID || '';
+      if (!SESSION_RE.test(session)) {
         throw Jmlis.error('LOGIN_REQUIRED', LOGIN_MSG);
       }
+      return session.split('_')[0];
+    },
+
+    async _requireLogin() {
+      const userId = await this._userId();
       const extra = await this._request('/ajax/user/extra', { lang: 'zh' }, { auth: true });
       if (!extra || typeof extra.following !== 'number' || !Number.isFinite(extra.following)) {
         throw Jmlis.error('LOGIN_REQUIRED', LOGIN_MSG);
       }
-    },
-
-    async login(values) {
-      const v = values || {};
-      const session = String(v.PHPSESSID || '').trim();
-      if (!session) throw Jmlis.error('LOGIN_REQUIRED', LOGIN_MSG);
-      if (!SESSION_RE.test(session)) throw Jmlis.error('CONFIG', 'Pixiv Cookie 格式无效');
-      const headers = { Cookie: 'PHPSESSID=' + session };
-      const extra = await this._request('/ajax/user/extra', { lang: 'zh' }, { auth: true, headers });
-      if (!extra || typeof extra.following !== 'number' || !Number.isFinite(extra.following)) {
-        throw Jmlis.error('LOGIN_REQUIRED', LOGIN_MSG);
-      }
-      const userId = session.split('_')[0];
-      const user = await this._request('/ajax/user/' + userId, { full: 0, lang: 'zh' }, { headers });
-      if (!user || String(user.userId) !== userId) {
-        throw Jmlis.error('LOGIN_REQUIRED', LOGIN_MSG);
-      }
-      const name = String(user.name || 'Pixiv');
-      await this.cookies.set(HOME + '/', 'PHPSESSID=' + session);
-      await this.store.set(STORE_ACCOUNT, { id: userId, name });
-      await this.store.flush();
-      return { ok: true, username: name };
+      return userId;
     },
 
     async logout() {
@@ -401,6 +480,71 @@
       await this.store.remove(STORE_ACCOUNT);
       await this.store.flush();
       return { ok: true };
+    },
+
+    async favoriteFolders() {
+      const uid = await this._requireLogin();
+      const data = await this._request(
+        '/ajax/user/' + uid + '/illusts/bookmark/tags',
+        { lang: 'zh' },
+        { auth: true }
+      );
+      if (!data || typeof data !== 'object') {
+        throw Jmlis.error('PARSE', PARSE_MSG);
+      }
+      const folders = [
+        { id: '', name: '全部公开收藏' },
+        { id: '__private__', name: '全部私密收藏' },
+      ];
+      if (Array.isArray(data.public)) {
+        for (const t of data.public) {
+          if (!t || typeof t.tag !== 'string' || !t.tag) continue;
+          folders.push({ id: t.tag, name: t.tag, count: Number(t.cnt) || 0 });
+        }
+      }
+      if (Array.isArray(data.private)) {
+        for (const t of data.private) {
+          if (!t || typeof t.tag !== 'string' || !t.tag) continue;
+          folders.push({ id: 'priv:' + t.tag, name: '[私密] ' + t.tag, count: Number(t.cnt) || 0 });
+        }
+      }
+      return folders;
+    },
+
+    async favorites(req) {
+      const r = req || {};
+      const page = pageNumber(r.page);
+      const uid = await this._requireLogin();
+      const limit = 48;
+      const offset = (page - 1) * limit;
+      const rawFolder = r.folder != null ? String(r.folder) : '';
+      let rest = 'show';
+      let tag = '';
+      if (rawFolder === '__private__') {
+        rest = 'hide';
+      } else if (rawFolder.startsWith('priv:')) {
+        rest = 'hide';
+        tag = rawFolder.slice(5);
+      } else if (rawFolder && rawFolder !== 'all') {
+        tag = rawFolder;
+      }
+      const data = await this._request(
+        '/ajax/user/' + uid + '/illusts/bookmarks',
+        { tag, offset, limit, rest, lang: 'zh' },
+        { auth: true }
+      );
+      if (!data || !Array.isArray(data.works)) {
+        throw Jmlis.error('PARSE', PARSE_MSG);
+      }
+      const works = data.works.filter((w) => isAnyVisible(w));
+      const total = Number(data.total) || 0;
+      const hasNext = total ? offset + data.works.length < total : data.works.length >= limit;
+      return {
+        items: works.map((w) => toItem(w, false)),
+        page,
+        totalPages: total ? Math.ceil(total / limit) : undefined,
+        hasNext,
+      };
     },
 
     async checkAccount() {
@@ -574,16 +718,45 @@
       };
     },
 
+    async _novelFeed(page, rating) {
+      if (rating === 'r18') await this._requireLogin();
+      const top = await this._request(
+        '/ajax/top/novel',
+        { mode: rating, lang: 'zh' },
+        { auth: rating === 'r18', headers: { Referer: HOME + '/novel' } }
+      );
+      const rawThumbs = thumbnailList(top && top.thumbnails && top.thumbnails.novel);
+      const topPage = (top && top.page) || {};
+      const recIds = Array.isArray(topPage.recommended && topPage.recommended.ids)
+        ? topPage.recommended.ids
+        : (Array.isArray(topPage.recommend && topPage.recommend.ids) ? topPage.recommend.ids : []);
+      const rankIds = Array.isArray(topPage.ranking && topPage.ranking.items)
+        ? topPage.ranking.items.map((it) => it && it.id).filter(Boolean)
+        : [];
+      const ordered = orderByIds(rawThumbs, [].concat(recIds, rankIds))
+        .filter((n) => n && !n.isMasked && ID_RE.test(String(n.id || '')));
+      return {
+        items: ordered.map((n) => toNovelItem(n)),
+        page,
+        hasNext: false,
+      };
+    },
+
     async feed(key, req) {
       const r = req || {};
       const page = pageNumber(r.page);
       const options = r.options || {};
+      const rating = choice(options.rating, ['all', 'safe', 'r18'], 'all');
+
+      if (key === 'novel') {
+        return this._novelFeed(page, rating);
+      }
+
       const content = this._contentOf(options);
-      const rating = choice(options.rating, ['all', 'r18'], 'all');
 
       if (key === 'recommended') {
         if (rating === 'r18') await this._requireLogin();
-        if (content === 'manga') return this._recommendedManga(page, r.cursor, rating);
+        if (content === 'manga' && rating === 'all') return this._recommendedManga(page, r.cursor, rating);
 
         let previous = [];
         if (r.cursor) {
@@ -631,11 +804,23 @@
       }
 
       if (key !== 'ranking') throw Jmlis.error('CONFIG', 'Pixiv 筛选参数无效');
-      if (rating === 'r18') await this._requireLogin();
-      const period = choice(options.period, ['daily', 'weekly'], 'daily');
+      const period = choice(
+        options.period,
+        ['daily', 'weekly', 'monthly', 'rookie', 'original', 'male', 'female', 'weekly_r18'],
+        'daily'
+      );
+      const isR18 = rating === 'r18' || period === 'weekly_r18';
+      if (isR18) await this._requireLogin();
+      const mode = period === 'weekly_r18'
+        ? 'weekly_r18'
+        : isR18
+          ? (['daily', 'weekly', 'male', 'female'].indexOf(period) >= 0 ? period + '_r18' : 'weekly_r18')
+          : period;
+      const mixedRankPeriod = ['rookie', 'original', 'male', 'female', 'weekly_r18'].indexOf(period) >= 0 || mode === 'weekly_r18';
+      const rankContent = mixedRankPeriod ? 'all' : (content === 'manga' ? 'manga' : 'illust');
       const params = {
-        mode: period + (rating === 'r18' ? '_r18' : ''),
-        content: content === 'manga' ? 'manga' : 'illust',
+        mode,
+        content: rankContent,
         format: 'json',
         p: page,
       };
@@ -646,9 +831,11 @@
         }
         params.date = cursor[1];
       }
-      const data = await this._request('/ranking.php', params, { auth: rating === 'r18' });
+      const data = await this._request('/ranking.php', params, { auth: isR18 });
       if (!data || !Array.isArray(data.contents)) throw Jmlis.error('PARSE', PARSE_MSG);
-      const items = data.contents.filter((w) => isVisible(w, content)).map((w) => toItem(w, true));
+      const items = data.contents
+        .filter((w) => (rankContent === 'all' ? isAnyVisible(w) : isVisible(w, content)))
+        .map((w) => toItem(w, true));
       const hasNext = Number(data.next) > page;
       const date = String(data.date || '');
       if (!/^\d{8}$/.test(date)) throw Jmlis.error('PARSE', PARSE_MSG);
@@ -667,9 +854,35 @@
       const keyword = String(r.keyword || '').trim();
       if (!keyword) return { items: [], page, hasNext: false };
 
-      const content = this._contentOf(filters);
-      const rating = choice(filters.rating, ['all', 'r18'], 'all');
+      const rating = choice(filters.rating, ['all', 'safe', 'r18'], 'all');
       if (rating === 'r18') await this._requireLogin();
+
+      if (r.mediaType === 'novel') {
+        const params = {
+          word: keyword,
+          order: choice(filters.sort, ['date_d', 'date'], 'date_d'),
+          mode: rating,
+          p: page,
+          s_mode: choice(filters.match, ['s_tag', 's_tag_full', 's_tc'], 's_tag'),
+          lang: 'zh',
+        };
+        const path = '/ajax/search/novels/' + encodeURIComponent(keyword);
+        const data = await this._request(path, params, { auth: rating === 'r18' });
+        const list = data && data.novel;
+        if (!list || !Array.isArray(list.data) || !Number.isSafeInteger(Number(list.lastPage)) || Number(list.lastPage) < 0) {
+          throw Jmlis.error('PARSE', PARSE_MSG);
+        }
+        const lastPage = Number(list.lastPage);
+        return {
+          items: list.data.filter((n) => n && !n.isMasked && ID_RE.test(String(n.id || ''))).map((n) => toNovelItem(n)),
+          page,
+          total: Number(list.total) || 0,
+          totalPages: lastPage,
+          hasNext: page < lastPage,
+        };
+      }
+
+      const content = this._contentOf(filters);
       const params = {
         word: keyword,
         order: choice(filters.sort, ['date_d', 'date'], 'date_d'),
@@ -699,10 +912,10 @@
       const key = idValue(id);
       const data = await this._request('/ajax/illust/' + key, { lang: 'zh' });
       if (!data || String(data.id) !== key) throw Jmlis.error('PARSE', PARSE_MSG);
-      if ([0, 1].indexOf(Number(data.illustType)) < 0) {
-        throw Jmlis.error('UNSUPPORTED', 'Pixiv 动图暂不支持，请在站点查看');
+      if ([0, 1, 2].indexOf(Number(data.illustType)) < 0) {
+        throw Jmlis.error('UNSUPPORTED', '该作品类型暂不支持，请在站点查看');
       }
-      if (data.isMasked || !data.urls || !data.urls.original) {
+      if (data.isMasked || !data.urls || (!data.urls.original && !data.urls.regular)) {
         throw Jmlis.error('LOGIN_REQUIRED', LOGIN_MSG);
       }
       if (data.isLoginOnly || Number(data.xRestrict) > 0) {
@@ -711,10 +924,27 @@
       return data;
     },
 
-    async related(id, req) {
+    async _novel(id) {
       const key = idValue(id);
+      const data = await this._request('/ajax/novel/' + key, { lang: 'zh' });
+      if (!data || String(data.id) !== key) throw Jmlis.error('PARSE', PARSE_MSG);
+      if (data.isLoginOnly || Number(data.xRestrict) > 0) {
+        await this._requireLogin();
+      }
+      if (typeof data.content !== 'string') {
+        throw Jmlis.error('LOGIN_REQUIRED', LOGIN_MSG);
+      }
+      return data;
+    },
+
+    async related(id, req) {
+      const parsed = parseWorkId(id);
       const r = req || {};
       const page = pageNumber(r.page);
+      if (parsed.isNovel) {
+        return { items: [], page, hasNext: false };
+      }
+      const key = parsed.id;
       let data;
       let remaining;
       if (page === 1) {
@@ -733,7 +963,7 @@
         remaining = remaining.slice(ids.length);
       }
       if (!data || !Array.isArray(data.illusts)) throw Jmlis.error('PARSE', PARSE_MSG);
-      const works = data.illusts.filter((w) => [0, 1].indexOf(workType(w)) >= 0 && !w.isMasked && String(w.id) !== key);
+      const works = data.illusts.filter((w) => [0, 1, 2].indexOf(workType(w)) >= 0 && !w.isMasked && String(w.id) !== key);
       const seen = new Set([key].concat(works.map((w) => String(w.id))));
       remaining = remaining.filter((v) => !seen.has(v));
       return {
@@ -745,7 +975,11 @@
     },
 
     async interaction(id, req) {
-      const key = idValue(id);
+      const parsed = parseWorkId(id);
+      if (parsed.isNovel) {
+        throw Jmlis.error('UNSUPPORTED', '小说暂不支持此互动操作');
+      }
+      const key = parsed.id;
       const r = req || {};
       await this._requireLogin();
       let data = await this._artwork(key);
@@ -821,9 +1055,11 @@
     },
 
     async comments(value, req) {
-      const id = idValue(value);
+      const parsed = parseWorkId(value);
       const r = req || {};
       const page = pageNumber(r.page);
+      if (parsed.isNovel) return { items: [], page, hasNext: false };
+      const id = parsed.id;
       const parentId = r.parentId ? idValue(r.parentId) : null;
       const data = await this._request(
         '/ajax/illusts/comments/' + (parentId ? 'replies' : 'roots'),
@@ -858,43 +1094,136 @@
     },
 
     async detail(id) {
-      const data = await this._artwork(id);
+      const parsed = parseWorkId(id);
+      if (parsed.isNovel) {
+        const data = await this._novel(parsed.id);
+        const tagRows = (data.tags && Array.isArray(data.tags.tags)) ? data.tags.tags : [];
+        const tags = tagRows.map((t) => {
+          const translation = extractTagTranslation(t);
+          const item = {
+            name: String(t.tag),
+            keyword: String(t.tag),
+            filters: { match: 's_tag_full' },
+          };
+          if (translation) item.translation = translation;
+          return item;
+        });
+        const authorName = String(data.userName || '');
+        const authorHandle = data.userId ? String(data.userId) : undefined;
+        const authorSearch = authorName ? { keyword: authorName } : undefined;
+        const seriesTitle = data.seriesNavData && data.seriesNavData.title
+          ? String(data.seriesNavData.title)
+          : undefined;
+        const bookmarks = Number(data.bookmarkCount) || 0;
+        const views = Number(data.viewCount) || 0;
+        const comments = Number(data.commentCount) || 0;
+        const likesCount = Number(data.likeCount !== undefined ? data.likeCount : bookmarks) || 0;
+        const novelId = 'novel:' + String(data.id);
+        return {
+          id: novelId,
+          mediaType: 'novel',
+          title: String(data.title || ''),
+          cover: safeImageUrl(data.coverUrl || '') || undefined,
+          url: HOME + '/novel/show.php?id=' + data.id,
+          authors: authorName ? [authorName] : [],
+          author: authorName ? { name: authorName, handle: authorHandle, search: authorSearch } : undefined,
+          authorSearch,
+          description: htmlToText(data.description || ''),
+          category: '小说',
+          seriesTitle,
+          likes: String(bookmarks),
+          views,
+          stats: { views, likes: likesCount, comments, bookmarks },
+          isLiked: Boolean(data.likeData),
+          isFavorited: Boolean(data.bookmarkData),
+          uploaded: data.uploadDate || data.createDate || '',
+          badge: ratingBadge(data),
+          tags: [{ namespace: 'tag', label: '标签', tags }],
+          chapters: [{ id: novelId, title: String(data.title || '正文'), mediaType: 'novel' }],
+          singleChapterId: novelId,
+        };
+      }
+
+      const data = await this._artwork(parsed.id);
+      const t = Number(data.illustType);
       const tagRows = (data.tags && Array.isArray(data.tags.tags)) ? data.tags.tags : [];
-      const tags = tagRows.map((t) => ({
-        name: String(t.tag),
-        keyword: String(t.tag),
-        filters: { match: 's_tag_full' },
-      }));
+      const tags = tagRows.map((tagRow) => {
+        const translation = extractTagTranslation(tagRow);
+        const item = {
+          name: String(tagRow.tag),
+          keyword: String(tagRow.tag),
+          filters: { match: 's_tag_full' },
+        };
+        if (translation) item.translation = translation;
+        return item;
+      });
       const urls = data.urls || {};
       const relatedWorks = Object.values(data.userIllusts || {})
-        .filter((w) => w && [0, 1].indexOf(workType(w)) >= 0 && !w.isMasked && String(w.id) !== String(data.id))
+        .filter((w) => w && [0, 1, 2].indexOf(workType(w)) >= 0 && !w.isMasked && String(w.id) !== String(data.id))
         .map((w) => toItem(w, false));
+      const authorName = String(data.userName || '');
+      const authorHandle = data.userAccount
+        ? String(data.userAccount)
+        : (data.userId ? String(data.userId) : undefined);
+      const authorSearch = authorName ? { keyword: authorName } : undefined;
+      const seriesTitle = data.seriesNavData && data.seriesNavData.title
+        ? String(data.seriesNavData.title)
+        : undefined;
+      const bookmarks = Number(data.bookmarkCount) || 0;
+      const views = Number(data.viewCount) || 0;
+      const comments = Number(data.commentCount) || 0;
+      const likesCount = Number(data.likeCount !== undefined ? data.likeCount : bookmarks) || 0;
+      const rb = ratingBadge(data);
+      const badge = t === 2 ? (rb ? rb + ' · 动图' : '动图') : rb;
       return {
         id: String(data.id),
+        mediaType: 'comic',
         title: String(data.title || data.illustTitle || ''),
-        cover: imageUrl(urls.small || urls.regular || urls.original),
+        cover: imageUrl(urls.regular || urls.small || urls.original),
         coverAspect:
           Number(data.width) && Number(data.height)
             ? Number(data.width) / Number(data.height)
             : null,
         url: HOME + '/artworks/' + data.id,
-        authors: [String(data.userName || '')].filter(Boolean),
+        authors: authorName ? [authorName] : [],
+        author: authorName ? { name: authorName, handle: authorHandle, search: authorSearch } : undefined,
+        authorSearch,
         description: htmlToText(data.description || data.illustComment || ''),
-        category: Number(data.illustType) === 1 ? '漫画' : '插画',
+        category: t === 1 ? '漫画' : t === 2 ? '动图' : '插画',
+        seriesTitle,
         pages: Number(data.pageCount) || 0,
-        likes: Number(data.bookmarkCount) || 0,
-        views: Number(data.viewCount) || 0,
+        likes: String(bookmarks),
+        views,
+        stats: { views, likes: likesCount, comments, bookmarks },
+        isLiked: Boolean(data.likeData),
+        isFavorited: Boolean(data.bookmarkData),
         uploaded: data.uploadDate || data.createDate || '',
-        badge: ratingBadge(data),
-        relatedSections: [{ title: '作者其他作品', items: relatedWorks }],
+        badge,
+        related: relatedWorks,
         tags: [{ namespace: 'tag', label: '标签', tags }],
         chapters: null,
       };
     },
 
     async chapter(id) {
-      const data = await this._artwork(id);
-      const images = await this._request('/ajax/illust/' + idValue(id) + '/pages', { lang: 'zh' });
+      const parsed = parseWorkId(id);
+      if (parsed.isNovel) {
+        throw Jmlis.error('UNSUPPORTED', '小说作品请使用正文阅读器');
+      }
+      const data = await this._artwork(parsed.id);
+      if (Number(data.illustType) === 2) {
+        const urls = data.urls || {};
+        const frameUrl = imageUrl(urls.original || urls.regular);
+        return {
+          pages: [{
+            url: frameUrl,
+            width: Number(data.width) || 0,
+            height: Number(data.height) || 0,
+            badge: '动图',
+          }],
+        };
+      }
+      const images = await this._request('/ajax/illust/' + parsed.id + '/pages', { lang: 'zh' });
       if (!Array.isArray(images) || !images.length || images.length !== Number(data.pageCount)) {
         throw Jmlis.error('PARSE', PARSE_MSG);
       }
@@ -904,6 +1233,23 @@
           width: Number(p.width) || 0,
           height: Number(p.height) || 0,
         })),
+      };
+    },
+
+    async textChapter(workId, chapterId) {
+      const parsed = parseWorkId(chapterId || workId);
+      if (!parsed.isNovel) {
+        throw Jmlis.error('UNSUPPORTED', '该作品不是小说');
+      }
+      const data = await this._novel(parsed.id);
+      const paragraphs = String(data.content || '')
+        .replace(/\r\n?/g, '\n')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+      return {
+        title: String(data.title || ''),
+        paragraphs,
       };
     },
   });

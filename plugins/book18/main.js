@@ -3,7 +3,7 @@
 
   const HOME = 'https://www.book18.org';
   const HOST = 'www.book18.org';
-  const WORK_ID_RE = /^(?:[1-9]\d{0,12}|chapters\/[^/?#\r\n]{1,250})$/;
+  const WORK_ID_RE = /^(?:[1-9]\d{0,12}|article\/[1-9]\d{0,12}|chapters\/[^/?#\r\n]{1,250})$/;
   const DIGITS_RE = /^\d+$/;
   const CAT_ID_RE = /^[1-9]\d{0,6}$/;
   const PATH_ENTRY_RE = /^\/(?:chapters\/[^?#]+|\d+|article\/\d+)$/;
@@ -13,6 +13,7 @@
   const EP_RANGE = `${EP_NUMBER}(?:[-－—–~～至到]${EP_NUMBER})?`;
   const EPISODE_RE = new RegExp(`^第?${EP_RANGE}[章节節回集篇部卷]?(?:完[结結本]?|全)?(?:[+＋]番外)?$`);
   const EPISODE_SEG_RE = /第[\s0-9０-９零〇一二两兩三四五六七八九十百千.．\-－—–~～至到]+[章节節回集篇部卷]/g;
+  const MAX_CHAPTER_PAGES = 50;
 
   function idValue(id) {
     let s;
@@ -29,9 +30,13 @@
 
   function urlOf(id) {
     const s = idValue(id);
-    return HOME + (s.startsWith('chapters/')
-      ? '/chapters/' + encodeURIComponent(s.slice(9))
-      : '/' + s);
+    if (s.startsWith('chapters/')) {
+      return HOME + '/chapters/' + encodeURIComponent(s.slice(9));
+    }
+    if (s.startsWith('article/')) {
+      return HOME + '/' + s;
+    }
+    return HOME + '/' + s;
   }
 
   function safeSiteUrl(node, base) {
@@ -81,7 +86,7 @@
       if (!u || !PATH_ENTRY_RE.test(u.pathname)) continue;
       let id;
       try {
-        id = idValue(u.pathname.replace(/^\/article\//, '/').slice(1));
+        id = idValue(u.pathname.slice(1));
       } catch (_) {
         continue;
       }
@@ -98,7 +103,7 @@
         uploaded: '',
         cover: '',
         language: 'zh',
-        mediaKind: 'novel',
+        mediaType: 'novel',
       });
     }
     return out;
@@ -130,7 +135,7 @@
     apiVersion: 1,
     key: 'book18',
     name: '色文网',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'novel',
     category: 'novel',
@@ -141,8 +146,8 @@
     domains: [HOST],
     network: { mode: 'native', vpnHint: true },
     browseLayout: 'list',
-    linkPatterns: ['book18\\.org/(chapters/[^/?#\\s]+|[0-9]+)'],
-    idPattern: '^(?:[1-9]\\d*|chapters/[^/?#\\r\\n]+)$',
+    linkPatterns: ['book18\\.org/(chapters/[^/?#\\s]+|article/[0-9]+|[0-9]+)'],
+    idPattern: '^(?:[1-9]\\d*|article/[1-9]\\d*|chapters/[^/?#\\r\\n]+)$',
     defaultFeed: 'recommend',
     layout: 'list',
     pagination: 'paged',
@@ -220,31 +225,95 @@
       const doc = await fetchDoc(this, url);
       const h1 = doc.selectFirst('h1');
       const info = titleInfo((h1 ? h1.text() : '') || id);
-      const chapterItems = id.startsWith('chapters/')
-        ? parseEntries(doc, url).filter((e) => DIGITS_RE.test(e.id))
-        : null;
+
+      let chapterItems = null;
+      if (id.startsWith('chapters/')) {
+        chapterItems = [];
+        const seenChapterIds = new Set();
+        const visitedPages = new Set();
+        let nextPageUrl = url;
+        let curDoc = doc;
+        let curUrl = url;
+        while (nextPageUrl && visitedPages.size < MAX_CHAPTER_PAGES) {
+          if (visitedPages.has(nextPageUrl)) break;
+          visitedPages.add(nextPageUrl);
+          if (nextPageUrl !== url) {
+            curDoc = await fetchDoc(this, nextPageUrl);
+            curUrl = nextPageUrl;
+          }
+          for (const e of parseEntries(curDoc, curUrl)) {
+            if (DIGITS_RE.test(e.id) && !seenChapterIds.has(e.id)) {
+              seenChapterIds.add(e.id);
+              chapterItems.push(e);
+            }
+          }
+          const nextEl = curDoc.selectFirst('.next:not(.disabled) a[href], a.next[href], a[rel="next"][href]');
+          const nextU = nextEl ? safeSiteUrl(nextEl, curUrl) : null;
+          nextPageUrl = nextU && !visitedPages.has(nextU.href) ? nextU.href : '';
+        }
+      }
+
       const chapters = chapterItems
         ? chapterItems.map((e) => ({ id: e.id, title: e.title }))
         : null;
       if (chapters && !chapters.length) {
         throw Jmlis.error('PARSE', '小说目录为空或受限');
       }
+
       let authors = info.authors;
+      if (!authors.length) {
+        const metaAuthor = doc.selectFirst('meta[name="author"]');
+        const authorEl = doc.selectFirst('.author, a[href*="/author/"]');
+        const rawAuthor = (metaAuthor ? metaAuthor.attr('content') : '') || (authorEl ? authorEl.text() : '');
+        const cleanAuthor = Jmlis.utils.collapseWhitespace(rawAuthor);
+        if (cleanAuthor) authors = [cleanAuthor];
+      }
       if (!authors.length && chapterItems) {
         const withAuthor = chapterItems.find((e) => e.authors && e.authors.length);
         authors = withAuthor ? withAuthor.authors : [];
       }
+
+      const tagSet = new Set();
+      for (const a of doc.select('.tags a, .label a, .panel-body a[href*="/category/"], a[href*="/tag/"]')) {
+        const name = Jmlis.utils.collapseWhitespace(a.text()).replace(/\s*\([\d,]+\)\s*$/, '').trim();
+        if (name && name.length <= 32) tagSet.add(name);
+      }
+      const tags = [...tagSet];
+
+      const descMeta = doc.selectFirst('meta[name="description"]');
+      const descEl = doc.selectFirst('.description, .lead');
+      let description = Jmlis.utils.collapseWhitespace(
+        (descEl ? descEl.text() : '') || (descMeta ? descMeta.attr('content') : '')
+      );
+      if (!description && !chapters) {
+        const paras = Jmlis.html.paragraphs(doc, '#content.reader');
+        if (paras.length) description = paras.slice(0, 2).join('\n');
+      }
+
+      let uploaded = '';
+      const timeEl = doc.selectFirst('time[datetime], .date, .text-muted');
+      if (timeEl) {
+        uploaded = timeEl.attr('datetime') || '';
+        if (!uploaded) {
+          const dm = /\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?::\d{2})?)?/.exec(timeEl.text() || '');
+          if (dm) uploaded = dm[0];
+        }
+      }
+
       return {
         id,
         title: info.title,
         authors,
+        authorSearch: authors.length ? { keyword: authors[0] } : null,
         cover: '',
         url,
         language: 'zh',
-        mediaKind: 'novel',
+        mediaType: 'novel',
+        description,
+        uploaded,
         chapters,
         singleChapterId: chapters ? null : id,
-        tags: [],
+        tags,
       };
     },
 
@@ -254,7 +323,7 @@
       if (id.startsWith('chapters/') && !cid) {
         throw Jmlis.error('CONFIG', '请选择章节');
       }
-      if (cid && cid !== '_' && !DIGITS_RE.test(cid)) {
+      if (cid && cid !== '_' && !DIGITS_RE.test(cid) && !/^article\/\d+$/.test(cid)) {
         throw Jmlis.error('NOT_FOUND', '章节编号无效');
       }
       if (!id.startsWith('chapters/') && cid && cid !== '_' && cid !== id) {

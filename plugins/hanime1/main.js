@@ -29,6 +29,36 @@
       default: '',
       options: SORTS,
     },
+    {
+      key: 'duration',
+      label: '时长',
+      default: '',
+      options: [
+        { value: '', label: '全部' },
+        { value: '1 分鐘 +', label: '1分钟以上' },
+        { value: '5 分鐘 +', label: '5分钟以上' },
+        { value: '10 分鐘 +', label: '10分钟以上' },
+        { value: '20 分鐘 +', label: '20分钟以上' },
+        { value: '30 分鐘 +', label: '30分钟以上' },
+        { value: '60 分鐘 +', label: '60分钟以上' },
+      ],
+    },
+    {
+      key: 'tags',
+      label: '常用标签',
+      default: '',
+      options: [
+        { value: '', label: '不限' },
+        { value: '中文字幕', label: '中文字幕' },
+        { value: '無碼', label: '无码' },
+        { value: '1080p', label: '1080p' },
+        { value: '60fps', label: '60fps' },
+        { value: '純愛', label: '纯爱' },
+        { value: '後宮', label: '后宫' },
+        { value: '巨乳', label: '巨乳' },
+        { value: 'NTR', label: 'NTR' },
+      ],
+    },
   ];
 
   function watchId(href) {
@@ -51,7 +81,7 @@
     try {
       const u = new URL(String(value || '').trim(), BASE);
       if (u.protocol !== 'https:' || u.username || u.password) return '';
-      if (!/\.mp4$/i.test(u.pathname)) return '';
+      if (!/\.(?:mp4|m3u8)$/i.test(u.pathname)) return '';
       return u.href;
     } catch (_) {
       return '';
@@ -287,7 +317,7 @@
         cover,
         coverAspect: portrait ? 268 / 394 : 16 / 9,
         duration,
-        mediaKind: 'video',
+        mediaType: 'video',
       };
       if (meta.author) item.authors = [meta.author];
       if (meta.category) item.category = meta.category;
@@ -320,8 +350,10 @@
       const url = mediaUrl(rawUrl);
       if (!url) return;
       const named = String(label || '').match(/(?:^|\D)(\d{3,4})\s*p?(?:$|\s)/i);
-      const pathM = url.split('?')[0].match(/[-_](\d{3,4})p\.mp4$/i);
-      const q = /\b4k\b/i.test(label) ? 2160 : Number((named && named[1]) || (pathM && pathM[1]) || 0);
+      const pathM = url.split('?')[0].match(/[-_](\d{3,4})p\.(?:mp4|m3u8)$/i);
+      const q = /\b(?:4k|uhd)\b/i.test(label)
+        ? 2160
+        : (/\b(?:2k|qhd)\b/i.test(label) ? 1440 : Number((named && named[1]) || (pathM && pathM[1]) || 0));
       const quality = q >= 144 && q <= 4320 ? q : 0;
       if (!found.has(quality)) found.set(quality, url);
     }
@@ -334,10 +366,10 @@
 
     if (player || download || !found.size) {
       const scope = download ? doc : root;
-      for (const el of scope.select('[data-url*=".mp4"], a[href*=".mp4"]')) {
+      for (const el of scope.select('[data-url*=".mp4"], a[href*=".mp4"], [data-url*=".m3u8"], a[href*=".m3u8"]')) {
         const rawUrl = el.attr('data-url') || el.attr('href');
         const hasQualityAttr = Boolean(el.attr('data-quality') || el.attr('size'));
-        if (!player && !/[-_]\d{3,4}p\.mp4(?:[?#]|$)/i.test(rawUrl) && !(download && hasQualityAttr)) {
+        if (!player && !/[-_]\d{3,4}p\.(?:mp4|m3u8)(?:[?#]|$)/i.test(rawUrl) && !(download && hasQualityAttr)) {
           continue;
         }
         add(rawUrl, el.attr('size') || el.attr('data-quality') || el.text());
@@ -362,7 +394,7 @@
       };
       for (const scriptEl of player.select('script')) {
         const code = rawScriptText(scriptEl);
-        const sm = String(code || '').match(/\b(?:const|let|var)\s+source\s*=\s*['"](https:\/\/[^'"\s]+\.mp4(?:\?[^'"\s]*)?)['"]/i);
+        const sm = String(code || '').match(/\b(?:const|let|var)\s+source\s*=\s*['"](https:\/\/[^'"\s]+\.(?:mp4|m3u8)(?:\?[^'"\s]*)?)['"]/i);
         if (sm) add(sm[1], '');
       }
     }
@@ -401,20 +433,21 @@
 
   async function searchPage(ctx, params, page) {
     const p = Math.max(1, Number(page) || 1);
-    const query = {};
+    const parts = [];
     for (const [k, v] of Object.entries(params || {})) {
-      if (v) query[k] = v;
+      if (k === 'tags') {
+        const tags = Array.isArray(v) ? v.filter(Boolean) : (v ? [v] : []);
+        for (const t of tags) {
+          parts.push(`tags%5B%5D=${encodeURIComponent(String(t))}`);
+        }
+      } else if (v !== undefined && v !== null && String(v) !== '') {
+        parts.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
+      }
     }
-    if (p > 1) query.page = String(p);
+    if (p > 1) parts.push(`page=${encodeURIComponent(String(p))}`);
 
-    const tags = Array.isArray(query.tags) ? query.tags.filter(Boolean) : [];
-    delete query.tags;
-    let path = '/search';
-    if (tags.length) {
-      path += '?' + tags.map((t) => `tags%5B%5D=${encodeURIComponent(String(t))}`).join('&');
-    }
-
-    const doc = await getDoc(ctx, path, query);
+    const path = parts.length ? `/search?${parts.join('&')}` : '/search';
+    const doc = await getDoc(ctx, path, {});
     const items = parseCards(doc);
     const mp = maxPage(doc);
     const totalPages = items.length ? Math.max(mp || 1, p) : mp;
@@ -430,7 +463,7 @@
     apiVersion: 1,
     key: 'hanime1',
     name: 'Hanime1',
-    version: '1.4.0',
+    version: '1.4.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'anime',
@@ -439,13 +472,10 @@
     description: '里番、泡面番与 3D 动画，支持多清晰度在线播放、评论、相关推荐、订阅内容、喜欢/稍后观看与播放清单（需过盾）',
     homepage: BASE,
     domains: ['hanime1.me'],
-    network: { mode: 'browser', origin: BASE, vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: BASE },
+    network: { mode: 'browser', vpnHint: true },
     imageHeaders: { Referer: `${BASE}/` },
     account: {
       type: 'cookies',
-      title: '站点账号（登录后可访问喜欢、稍后观看与播放清单）',
-      required: false,
       loginUrl: `${BASE}/login`,
       cookieUrl: `${BASE}/`,
       requiredCookies: [],
@@ -466,6 +496,7 @@
         label: '默认清晰度',
         default: '1080',
         options: [
+          { value: '2160', label: '4K (2160P)' },
           { value: '1080', label: '1080P' },
           { value: '720', label: '720P' },
           { value: '480', label: '480P' },
@@ -545,6 +576,7 @@
         query: String(req.keyword || '').trim(),
         genre: resolveGenre(this.settings, f.genre),
         sort: f.sort || '',
+        duration: f.duration || '',
         tags,
       }, req.page || 1);
     },
@@ -659,8 +691,7 @@
 
       const relatedRoot = doc.selectFirst('#related-tabcontent') || doc;
       const related = parseCards(relatedRoot)
-        .filter((item) => item.id !== id && !seriesIds.has(item.id))
-        .slice(0, 24);
+        .filter((item) => item.id !== id && !seriesIds.has(item.id));
 
       const likeUserEl = doc.selectFirst('input[name="like-user-id"]');
       const likeStatusEl = doc.selectFirst('input[name="like-status"]');
@@ -696,7 +727,7 @@
         description: (descEl ? descEl.text() : '') || (ogDesc ? ogDesc.attr('content') : ''),
         chapters: null,
         singleChapterId: id,
-        mediaKind: 'video',
+        mediaType: 'video',
         tags: tagItems.length ? [{ namespace: 'tag', label: '标签', tags: tagItems }] : [],
         authorSearch: artist ? { keyword: artist, filters: { genre: '全部' } } : null,
         seriesTitle,
@@ -829,9 +860,13 @@
     async videos(value) {
       const id = String(value || '').trim();
       if (!/^\d{1,8}$/.test(id)) throw Jmlis.error('NOT_FOUND', '影片编号无效');
+      let dlError = null;
       const [watchDoc, dlDoc] = await Promise.all([
         getDoc(this, '/watch', { v: id }),
-        getDoc(this, '/download', { v: id }).catch(() => null),
+        getDoc(this, '/download', { v: id }).catch((err) => {
+          dlError = err;
+          return null;
+        }),
       ]);
       const merged = new Map();
       for (const s of [...parseSources(watchDoc, false), ...(dlDoc ? parseSources(dlDoc, true) : [])]) {
@@ -844,10 +879,13 @@
           quality: String(q || 0),
           label: q ? `${q}P` : '原画',
           url,
-          format: 'mp4',
+          format: /\.m3u8(?:$|\?)/i.test(url.split('?')[0]) ? 'hls' : 'mp4',
           headers: { Referer: `${BASE}/` },
         }));
       if (!list.length) {
+        if (dlError && (dlError.code === 'LOGIN_REQUIRED' || dlError.code === 'CLOUDFLARE' || dlError.statusCode === 401 || dlError.statusCode === 403)) {
+          throw dlError;
+        }
         throw Jmlis.error('NOT_FOUND', '没有找到可用的视频源（可能需要登录或过盾）');
       }
       const preferred = Number(this.settings && this.settings.quality) || 1080;
@@ -858,8 +896,13 @@
 
     async checkAccount() {
       try {
-        await getDoc(this, '/playlists', {}, { requireAuth: true });
-        return { loggedIn: true, username: '已登录' };
+        const doc = await getDoc(this, '/playlists', {}, { requireAuth: true });
+        const userEl = doc.selectFirst(
+          '#user-modal-btn, .user-modal-name, .navbar-user-name, a[href*="/channel/"], .user-profile-name, .account-name'
+        );
+        const rawName = userEl ? Jmlis.utils.collapseWhitespace(userEl.text()) : '';
+        const username = rawName && !/^(?:登入|登录|Sign\s*in|Login)$/i.test(rawName) ? rawName : '已登录';
+        return { loggedIn: true, username };
       } catch (err) {
         if (err && err.code === 'LOGIN_REQUIRED') return { loggedIn: false };
         throw err;

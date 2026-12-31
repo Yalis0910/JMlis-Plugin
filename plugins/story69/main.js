@@ -4,8 +4,16 @@
   const BASE = 'https://69story.com';
   const HOST = '69story.com';
   const ID_RE = /^\d{1,12}$/;
-  const CATEGORY_RE = /^(?:wife|school|family|bdsm-abuse|sex-in-the-city)$/;
-  const CATEGORY_PATH_RE = /^\/(wife|school|family|bdsm-abuse|sex-in-the-city)\/?$/;
+  const CATEGORY_RE = /^[a-z0-9][a-z0-9-]{0,80}$/;
+  const CATEGORY_PATH_RE = /^\/([a-z0-9][a-z0-9-]{0,80})\/?$/;
+  const RESERVED_SEGMENTS = new Set([
+    'article', 'page', 'tag', 'author', 'category', 'feed', 'comments',
+    'wp-admin', 'wp-content', 'wp-includes', 'wp-json', 'search',
+    'about', 'contact', 'privacy', 'privacy-policy', 'terms', 'dmca',
+    'login', 'register', 'sitemap',
+  ]);
+  const AD_ATTR_RE = /\b(?:class|id)\s*=\s*(?:"[^"]*\b(?:ad|ads|advert|banner|sponsor|recommend|related|share|social|copyright|page-links|pagination)\b[^"]*"|'[^']*\b(?:ad|ads|advert|banner|sponsor|recommend|related|share|social|copyright|page-links|pagination)\b[^']*')/i;
+  const MAX_ARTICLE_PAGES = 30;
   const ARTICLE_PATH_RE = /^\/article\/(\d{1,12})-[^/]+\.html$/;
   const TITLE_SUFFIX_RE = /\s*\/\s*[^/]*成人(?:小說|小说|文學|文学)\s*$/;
 
@@ -34,12 +42,14 @@
     return { doc, url: finalUrl };
   }
 
-  function stripTagBlocks(html, tagName) {
+  function stripTagBlocks(html, tagName, matchOpenTag) {
     const VOID = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/i;
     const tagRe = new RegExp(`</?${tagName}\\b([^>]*)>`, 'gi');
     const parts = [];
     let cursor = 0;
     let depth = 0;
+    let stripping = false;
+    let stripDepth = 0;
     let m;
     while ((m = tagRe.exec(html)) !== null) {
       const full = m[0];
@@ -49,22 +59,27 @@
       if (isClose) {
         if (depth > 0) {
           depth--;
-          if (depth === 0) cursor = m.index + full.length;
+          if (stripping && depth === stripDepth) {
+            stripping = false;
+            cursor = m.index + full.length;
+          }
         }
       } else if (selfClosing) {
-        if (depth === 0) {
+        if (!stripping && (!matchOpenTag || matchOpenTag(attrs))) {
           parts.push(html.slice(cursor, m.index));
           cursor = m.index + full.length;
         }
       } else {
-        if (depth === 0) {
+        if (!stripping && (!matchOpenTag || matchOpenTag(attrs))) {
           parts.push(html.slice(cursor, m.index));
           cursor = html.length;
+          stripping = true;
+          stripDepth = depth;
         }
         depth++;
       }
     }
-    if (depth === 0 && cursor < html.length) {
+    if (!stripping && cursor < html.length) {
       parts.push(html.slice(cursor));
     }
     return parts.join('');
@@ -72,10 +87,37 @@
 
   function stripAdContent(rawHtml) {
     let out = String(rawHtml || '');
-    out = out.replace(/<(script|style|iframe|ins)\b[^>]*\/>/gi, '');
-    out = out.replace(/<(script|style|iframe|ins)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
-    out = out.replace(/<div\b[^>]*(?:class|id)\s*=\s*["'][^"']*\b(?:ad|ads|advert|banner|sponsor|recommend|related|share|social|copyright|page-links|pagination)\b[^"']*["'][^>]*>[\s\S]*?<\/div>/gi, '');
+    for (const tag of ['script', 'style', 'iframe', 'ins']) {
+      out = stripTagBlocks(out, tag);
+    }
+    out = stripTagBlocks(out, 'div', (attrs) => AD_ATTR_RE.test(attrs));
     return out;
+  }
+
+  function normalizePageKey(u) {
+    return `${u.pathname.replace(/\/$/, '')}${u.search}`;
+  }
+
+  function collectPaginationUrls(doc, currentUrl, id) {
+    const cur = siteUrl(currentUrl);
+    if (!cur) return [];
+    const seen = new Set([normalizePageKey(cur)]);
+    const urls = [];
+    for (const a of doc.select('.page-links a[href], .pagination a[href]')) {
+      const u = siteUrl(a.attr('href'));
+      if (!u) continue;
+      const key = normalizePageKey(u);
+      if (seen.has(key)) continue;
+      const isSamePostQuery = u.searchParams && u.searchParams.get('p') === id && u.searchParams.get('page');
+      const isSamePostPath =
+        /^\/article\/(\d{1,12})-[^/]+\.html(?:\/\d+)?\/?$/.exec(u.pathname);
+      const isSameIdPath = isSamePostPath && isSamePostPath[1] === id;
+      if (!isSamePostQuery && !isSameIdPath) continue;
+      seen.add(key);
+      urls.push(u.href);
+      if (urls.length >= MAX_ARTICLE_PAGES - 1) break;
+    }
+    return urls;
   }
 
   function parseCards(doc, rowSelector) {
@@ -105,7 +147,7 @@
         uploaded: '',
         url: u.href,
         cover: '',
-        mediaKind: 'novel',
+        mediaType: 'novel',
         language: 'zh-Hant',
       });
     }
@@ -116,7 +158,7 @@
     apiVersion: 1,
     key: 'story69',
     name: '69成人小说网',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'novel',
     category: 'novel',
@@ -159,11 +201,13 @@
       const { doc } = await fetchPage(this, BASE);
       const options = [{ value: '', label: '全部' }];
       const seen = new Set();
-      for (const a of doc.select('a[href]')) {
+      const candidates = doc.select('nav a[href], header a[href], .menu a[href], a[rel="category tag"]');
+      const links = candidates.length ? candidates : doc.select('a[href]');
+      for (const a of links) {
         const u = siteUrl(a.attr('href'));
         if (!u) continue;
         const m = CATEGORY_PATH_RE.exec(u.pathname);
-        if (!m || seen.has(m[1])) continue;
+        if (!m || RESERVED_SEGMENTS.has(m[1]) || seen.has(m[1])) continue;
         const label = Jmlis.utils.collapseWhitespace(a.text());
         if (!label) continue;
         seen.add(m[1]);
@@ -181,7 +225,7 @@
       const category = key === 'categories'
         ? String((req.options && req.options.category) || '').trim()
         : '';
-      if (category && !CATEGORY_RE.test(category)) {
+      if (category && (!CATEGORY_RE.test(category) || RESERVED_SEGMENTS.has(category))) {
         throw Jmlis.error('CONFIG', '分类无效');
       }
       const base = category ? `/${category}` : '';
@@ -215,6 +259,26 @@
       }
       const tagItems = Array.from(tagSet).map((name) => ({ name }));
 
+      const descMeta = doc.selectFirst('meta[name="description"], meta[property="og:description"]');
+      const description = descMeta ? Jmlis.utils.collapseWhitespace(descMeta.attr('content')) : '';
+
+      const catEl = article.selectFirst('.entry-header small a, a[rel="category tag"], a[rel="category"]');
+      const category = catEl ? Jmlis.utils.collapseWhitespace(catEl.text()) : '';
+
+      const timeEl = article.selectFirst('time[datetime], time, .entry-date, .published') ||
+        doc.selectFirst('meta[property="article:published_time"]');
+      const uploaded = timeEl
+        ? Jmlis.utils.collapseWhitespace(timeEl.attr('datetime') || timeEl.attr('content') || timeEl.text())
+        : '';
+
+      const authors = [];
+      const authorEl = article.selectFirst('a[rel="author"], .author a, .byline a, .entry-author') ||
+        doc.selectFirst('meta[name="author"]');
+      if (authorEl) {
+        const authorName = Jmlis.utils.collapseWhitespace(authorEl.attr('content') || authorEl.text());
+        if (authorName) authors.push(authorName);
+      }
+
       const related = parseCards(doc, '#related-entries tr[id^="post-"]')
         .filter((x) => x.id !== id);
 
@@ -223,11 +287,14 @@
         title,
         url,
         cover: '',
-        mediaKind: 'novel',
+        mediaType: 'novel',
         language: 'zh-Hant',
+        description,
+        category,
+        uploaded,
         chapters: null,
         singleChapterId: id,
-        authors: [],
+        authors,
         tags: tagItems.length
           ? [{ namespace: 'tag', label: '標籤', tags: tagItems }]
           : [],
@@ -241,14 +308,30 @@
       if (cid && cid !== '_' && cid !== id) {
         throw Jmlis.error('NOT_FOUND', '章节编号无效');
       }
-      const { doc } = await fetchPage(this, `${BASE}/?p=${id}`);
+      const { doc, url } = await fetchPage(this, `${BASE}/?p=${id}`);
       const article = doc.selectFirst(`article#post-${id}`);
       const bodyEl = doc.selectFirst(`article#post-${id} > div.entry-content`);
       if (!bodyEl) throw Jmlis.error('PARSE', '小说正文为空或受限');
 
       const cleaned = stripAdContent(bodyEl.innerHtml());
       const cleanDoc = await Jmlis.html.parse(cleaned);
-      const paragraphs = Jmlis.html.paragraphs(cleanDoc);
+      const paragraphs = Jmlis.html.paragraphs(cleanDoc).slice();
+
+      const extraUrls = collectPaginationUrls(article || doc, url, id);
+      for (const nextUrl of extraUrls) {
+        try {
+          const nextPage = await fetchPage(this, nextUrl);
+          const nextBody = nextPage.doc.selectFirst(`article#post-${id} > div.entry-content`);
+          if (!nextBody) continue;
+          const nextCleanDoc = await Jmlis.html.parse(stripAdContent(nextBody.innerHtml()));
+          const nextParas = Jmlis.html.paragraphs(nextCleanDoc);
+          if (nextParas.length) paragraphs.push(...nextParas);
+        } catch (err) {
+          this.log('warn', { msg: 'story69 pagination fetch failed', url: nextUrl, err: String(err && err.message || err) });
+          break;
+        }
+      }
+
       if (!paragraphs.length) throw Jmlis.error('PARSE', '小说正文为空或受限');
 
       const h1 = article ? article.selectFirst('h1') : null;

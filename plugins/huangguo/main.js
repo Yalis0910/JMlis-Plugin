@@ -21,6 +21,12 @@
     { value: 'recommend', label: '推荐榜' },
     { value: 'potential', label: '潜力榜' },
   ];
+  const SORT_OPTIONS = [
+    { value: 'hot', label: '热门' },
+    { value: 'new', label: '最新' },
+    { value: 'score', label: '高分推荐' },
+    { value: 'collect', label: '收藏' },
+  ];
 
   const SKIP_TAGS = { script: true, style: true, noscript: true, template: true, svg: true };
 
@@ -187,12 +193,13 @@
     return { items, page, totalPages, hasNext: items.length > 0 && hasNext };
   }
 
-  async function categoryPage(plugin, category, page) {
+  async function categoryPage(plugin, category, sort, page) {
     if (!['ai-duanju', 'ai-manju', 'ai-huanlian', 'ai-mogai'].includes(category)) {
       throw Jmlis.error('CONFIG', '黄果短剧分类无效');
     }
+    const resolvedSort = ['hot', 'new', 'score', 'collect'].includes(sort) ? sort : 'hot';
     const res = await request(plugin, `/api/videos/category/${category}`, {
-      sort: 'hot',
+      sort: resolvedSort,
       page,
       size: 20,
     });
@@ -272,14 +279,23 @@
     for (const a of doc.select('a[data-ep-id]')) {
       const ep = a.attr('data-ep-id') || '';
       const match = /\/video\/(\d+)\/(?:ep-(\d+)\/?)?(?:[?#].*)?$/.exec(a.attr('href') || '');
-      if (!/^[1-9]\d*$/.test(ep) || !match || match[1] !== id || (match[2] || '1') !== ep || seen.has(ep)) {
+      if (!/^[1-9]\d*$/.test(ep) || (match && (match[1] !== id || (match[2] && match[2] !== ep))) || seen.has(ep)) {
         continue;
       }
       seen.add(ep);
-      chapters.push({ id: ep, title: `第${ep}集` });
-    }
-    if (!chapters.length && doc.selectFirst('[data-ep-id]')) {
-      throw Jmlis.error('PARSE', '黄果短剧详情解析失败');
+      const rawText = cleanText(a);
+      const title = rawText || `第${ep}集`;
+      const durEl = a.selectFirst('.ep-dur, .duration, .time');
+      const duration = durEl ? cleanText(durEl) : '';
+      const isVip = Boolean(
+        a.selectFirst('.vip, .lock, .is-vip, .badge-vip') ||
+        /\bvip\b|会员|付费/i.test(a.attr('class') || '') ||
+        /\bvip\b|会员|付费/i.test(rawText)
+      );
+      const chapter = { id: ep, title, mediaType: 'video' };
+      if (duration) chapter.duration = duration;
+      if (isVip) chapter.locked = true;
+      chapters.push(chapter);
     }
     chapters.sort((a, b) => Number(a.id) - Number(b.id));
     return chapters.length ? chapters : null;
@@ -289,7 +305,7 @@
     apiVersion: 1,
     key: 'huangguo',
     name: '黄果短剧',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'aiDrama',
@@ -306,16 +322,7 @@
       keyBase64: 'ZjVkOTY1ZGY3NTMzNjI3MA==',
       ivBase64: 'OTdiNjAzOTRhYmMyZmJlMQ==',
     },
-    network: { mode: 'native', origin: BASE, vpnHint: false },
-    media: {
-      mode: 'native',
-      scope: 'session',
-      origin: BASE,
-      requestHeaders: {
-        'x-cdn-auth': { scope: 'playback-origin' },
-        'x-cdn-app': { scope: 'playback-origin' },
-      },
-    },
+    network: { mode: 'native', vpnHint: false },
     defaultFeed: 'recommend',
     layout: 'grid',
     pagination: 'infinite',
@@ -335,6 +342,12 @@
             label: '类型',
             default: 'ai-duanju',
             options: CATEGORY_OPTIONS,
+          },
+          {
+            key: 'sort',
+            label: '排序',
+            default: 'hot',
+            options: SORT_OPTIONS,
           },
         ],
       },
@@ -359,7 +372,7 @@
       const page = pageNumber(req.page);
       const options = req.options || {};
       if (key === 'category') {
-        return categoryPage(this, options.category || 'ai-duanju', page);
+        return categoryPage(this, options.category || 'ai-duanju', options.sort || 'hot', page);
       }
       if (key === 'ranking') {
         // 当前站点榜单为固定条目，没有下一页；不能反复把第一页当作下一页返回。
@@ -464,15 +477,16 @@
         const avatar = commentAvatar(row.avatar);
         const author = { name: String(row.nickname || '') };
         if (avatar) author.avatar = avatar;
+        const replyCount = Number(row.reply_count) || replies.length;
         const out = {
           id,
           author,
           body,
           date: row.created_at || row.time || undefined,
           likes: Number(row.like_count) || 0,
-          replyCount: Number(row.reply_count) || replies.length,
+          replyCount,
           replies,
-          repliesAvailable: !parentId,
+          repliesAvailable: !parentId && replyCount > 0,
         };
         if (parentId) out.parentId = parentId;
         return out;
@@ -518,23 +532,34 @@
         (name) => ({ name, keyword: name })
       );
       const chapters = parseEpisodes(doc, id);
+      const author = data.author ? String(data.author).trim() : '';
+      const views = Jmlis.utils.parseCount(data.views || '');
+      const likesNum = data.likesNum != null && Number.isFinite(Number(data.likesNum)) && Number(data.likesNum) > 0
+        ? Math.floor(Number(data.likesNum))
+        : 0;
+      const stats = {};
+      if (Number.isFinite(views) && views > 0) stats.views = Math.floor(views);
+      if (likesNum > 0) stats.likes = likesNum;
       const result = {
         id,
         title: data.title,
         url,
         cover: absolute(data.coverSrc || data.posterSrc),
         coverAspect: COVER_ASPECT,
-        authors: data.author ? [String(data.author)] : [],
+        authors: author ? [author] : [],
+        authorSearch: author ? { keyword: author } : null,
         description: typeof data.description === 'string' ? data.description : '',
-        views: Jmlis.utils.parseCount(data.views || ''),
-        likes: Number(data.likesNum) || null,
         uploaded: data.time || '',
+        mediaType: 'video',
         tags: tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [],
         chapters,
         related: parseCards(doc.selectFirst('#related-grid, .hg-play__related')).filter(
           (it) => it.id !== id
         ),
       };
+      if (Number.isFinite(views) && views > 0) result.views = Math.floor(views);
+      if (likesNum > 0) result.likes = String(likesNum);
+      if (Object.keys(stats).length) result.stats = stats;
       if (!chapters) result.singleChapterId = '1';
       return result;
     },
@@ -556,6 +581,9 @@
           },
         }
       );
+      if (response.status === 401 || response.status === 403) {
+        throw Jmlis.error('LOGIN_REQUIRED', '需要登录或开通会员后观看', { statusCode: response.status });
+      }
       if (response.status < 200 || response.status >= 300) {
         throw Jmlis.error('HTTP', `HTTP ${response.status}`, { statusCode: response.status });
       }
@@ -567,18 +595,17 @@
       }
       const data = result && result.data;
       if (!result || result.status !== 1 || !data) {
-        throw Jmlis.error('NOT_FOUND', 'AI短剧该分集暂无可用播放地址');
+        const msg = String((result && result.msg) || '');
+        if (/登录|登入|login|unauthorized|vip|会员|付费|权限/i.test(msg)) {
+          throw Jmlis.error('LOGIN_REQUIRED', msg || '需要登录或开通会员后观看');
+        }
+        throw Jmlis.error('NOT_FOUND', msg || 'AI短剧该分集暂无可用播放地址');
       }
       if (
         String(data.id) !== id ||
         String(data.n !== undefined && data.n !== null ? data.n : data.ep) !== ep ||
         data.manifest_method !== 'GET'
       ) {
-        throw Jmlis.error('PARSE', '媒体数据无效');
-      }
-      const raw = data.streams && data.streams.main;
-      const target = typeof raw === 'string' ? Jmlis.url.parse(raw) : null;
-      if (!target || !/^https?:$/.test(target.protocol) || target.username || target.password) {
         throw Jmlis.error('PARSE', '媒体数据无效');
       }
       const headers = { Referer: `${BASE}/` };
@@ -594,17 +621,35 @@
         headers['x-cdn-auth'] = data.cdn.authValue;
         headers['x-cdn-app'] = String(data.cdn.app);
       }
-      const fallbacks = FALLBACK_HOSTS[target.hostname];
-      const source = {
-        quality: '0',
-        label: '原画',
-        url: target.href,
-        headers,
-        preferred: true,
-        format: 'hls',
+      const streamsObj = data.streams && typeof data.streams === 'object' ? data.streams : {};
+      const candidates = [];
+      const addStream = (lineKey, rawUrl) => {
+        if (typeof rawUrl !== 'string' || !rawUrl.trim()) return;
+        const target = Jmlis.url.parse(rawUrl.trim());
+        if (!target || target.protocol !== 'https:' || target.username || target.password) return;
+        if (candidates.some((c) => c.target.href === target.href)) return;
+        candidates.push({ lineKey, target });
       };
-      if (Array.isArray(fallbacks) && fallbacks.length) source.fallbackHosts = fallbacks;
-      return [source];
+      addStream('main', streamsObj.main);
+      for (const [k, v] of Object.entries(streamsObj)) {
+        if (k !== 'main') addStream(k, v);
+      }
+      if (!candidates.length) {
+        throw Jmlis.error('PARSE', '媒体数据无效');
+      }
+      return candidates.map((cand, idx) => {
+        const fallbacks = FALLBACK_HOSTS[cand.target.hostname];
+        const source = {
+          quality: '0',
+          label: idx === 0 ? '原画' : `备用线路 ${idx}`,
+          url: cand.target.href,
+          headers,
+          format: /\.mp4(?:$|\?)/i.test(cand.target.pathname) ? 'mp4' : 'hls',
+        };
+        if (idx === 0) source.preferred = true;
+        if (Array.isArray(fallbacks) && fallbacks.length) source.fallbackHosts = fallbacks;
+        return source;
+      });
     },
   });
 })();

@@ -3,7 +3,6 @@
   const API = 'https://api.swag.live';
   const PUBLIC = 'https://public.swag.live';
   const ID_RE = /^[a-f0-9]{24}$/;
-  const ASIA_RE = /taiwan|japan|japanese|korea|korean|china|chinese|hong ?kong|台灣|台湾|日本|韓國|韩国|中國|中国/;
   const SKIP_CODES = new Set(['NOT_FOUND', 'UNSUPPORTED', 'LOGIN_REQUIRED']);
   const MAX_MANIFEST_LEN = 2 * 1024 * 1024;
   const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -284,11 +283,7 @@
 
   async function fetchManifestText(ctx, url) {
     const parsed = isSiteHttpsUrl(url);
-    if (
-      !parsed ||
-      parsed.search ||
-      !/^\/assets\/[a-f0-9]{24}\/[a-z0-9_-]+\.m3u8$/i.test(parsed.pathname)
-    ) {
+    if (!parsed || !/\.m3u8$/i.test(parsed.pathname)) {
       throw Jmlis.error('PARSE', '短视频数据无效');
     }
     const res = await ctx.http.get(parsed.href, {
@@ -306,34 +301,13 @@
     return body;
   }
 
-  function isAsia(row) {
-    const cap = row && typeof row.caption === 'object' ? row.caption && row.caption.text : row && row.caption;
-    const values = [
-      ...(Array.isArray(row && row.categories) ? row.categories : []),
-      ...(Array.isArray(row && row.hashtags) ? row.hashtags : []),
-      String(cap || ''),
-      String((row && row.text) || ''),
-    ].join(' ').toLowerCase();
-    return ASIA_RE.test(values);
-  }
-
-  function isFreeShort(row) {
-    return Boolean(
-      row &&
-      row.sfw === false &&
-      String(row.type || '') === 'short' &&
-      Number(row.unlockPrice || row.unlock_price || 0) === 0 &&
-      Array.isArray(row.assets) &&
-      row.assets.some(
-        (x) => x && /^video\/(?:mp4|quicktime)$/i.test(String(x['content-type'] || '')) && typeof x.url === 'string',
-      ),
-    );
-  }
-
   function extractCover(row) {
-    const raw = (row && row.metadata && (row.metadata.thumbnail_url || row.metadata.thumbnail_blurred_url)) || '';
-    const u = publicHttpsUrl(raw, PUBLIC);
-    return u ? u.href : '';
+    const meta = (row && row.metadata) || {};
+    const clear = publicHttpsUrl(meta.thumbnail_url || '', PUBLIC);
+    if (clear) return { url: clear.href, blurred: false };
+    const blurred = publicHttpsUrl(meta.thumbnail_blurred_url || '', PUBLIC);
+    if (blurred) return { url: blurred.href, blurred: true };
+    return { url: '', blurred: false };
   }
 
   function formatUploaded(postedAt) {
@@ -343,23 +317,25 @@
     return Number.isFinite(d.getTime()) ? d.toISOString() : '';
   }
 
+  function isPaidMessage(row) {
+    return Number((row && (row.unlockPrice || row.unlock_price)) || 0) > 0;
+  }
+
   async function loadWork(ctx, id) {
     const value = validId(id);
     const { data } = await apiGet(ctx, `/messages/${value}`);
-    if (!isFreeShort(data) || !isAsia(data)) {
-      if (Number((data && (data.unlockPrice || data.unlock_price)) || 0) > 0) {
-        throw Jmlis.error('LOGIN_REQUIRED', '视频需要原站解锁');
-      }
-      throw Jmlis.error('UNSUPPORTED', '视频暂不可用');
+    if (!data || typeof data !== 'object') {
+      throw Jmlis.error('PARSE', '短视频数据无效');
     }
-    const rawTitle = data.caption && typeof data.caption === 'object' ? data.caption.text : data.caption;
-    const title = String(rawTitle || data.text || value)
+    const locked = isPaidMessage(data);
+    const rawCaption = data.caption && typeof data.caption === 'object' ? data.caption.text : data.caption;
+    const fullText = String(rawCaption || data.text || '').trim();
+    const title = (fullText || value)
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 160)
       .replace(/[\uD800-\uDBFF]$/, '') || value;
-    const cover = extractCover(data);
-    if (!cover) throw Jmlis.error('PARSE', '短视频数据无效');
+    const { url: cover, blurred } = extractCover(data);
     const tagsList = (Array.isArray(data.hashtags) ? data.hashtags : [])
       .filter((x) => typeof x === 'string' && x.trim())
       .map((name) => {
@@ -368,22 +344,59 @@
       });
     const assetWithDur = Array.isArray(data.assets) ? data.assets.find((x) => x && x.duration) : null;
     const duration = formatDuration(data.duration || (assetWithDur && assetWithDur.duration));
-    const views = Number(data.metadata && data.metadata.views);
+    const meta = data.metadata || {};
+    const views = Number(meta.views ?? data.views);
+    const likes = Number(meta.likes ?? meta.likeCount ?? data.likes ?? data.likeCount);
+    const comments = Number(meta.comments ?? meta.commentCount ?? data.comments ?? data.commentCount);
     const uploaded = formatUploaded(data.postedAt);
+    const sender = (data.sender && typeof data.sender === 'object' ? data.sender : null)
+      || (data.author && typeof data.author === 'object' ? data.author : null)
+      || (data.user && typeof data.user === 'object' ? data.user : null);
+    const authorName = String(
+      (sender && (sender.displayName || sender.username || sender.name)) ||
+      (typeof data.sender === 'string' ? data.sender : '') ||
+      '',
+    ).trim();
+    const authorAvatar = sender
+      ? publicHttpsUrl(sender.avatar || sender.profileImage || sender.photo || '', PUBLIC)
+      : null;
+
     const out = {
       id: value,
       title,
       cover,
-      coverAspect: 16 / 9,
+      coverAspect: 9 / 16,
       url: `${BASE}/post/${value}`,
-      description: title,
+      description: fullText || title,
       tags: tagsList.length ? [{ namespace: 'tag', label: '标签', tags: tagsList }] : [],
       chapters: null,
       singleChapterId: value,
-      mediaKind: 'video',
+      mediaType: 'video',
     };
+    if (locked) out.locked = true;
+    if (blurred && cover) {
+      out.media = [{ type: 'video', preview: cover, aspect: 9 / 16, chapterId: value, blurred: true }];
+    }
+    if (authorName) {
+      out.authors = [authorName];
+      out.author = { name: authorName, search: { keyword: authorName } };
+      if (authorAvatar) out.author.avatar = authorAvatar.href;
+      out.authorSearch = { keyword: authorName };
+    }
+    const stats = {};
+    if (Number.isFinite(views) && views > 0) {
+      out.views = Math.floor(views);
+      stats.views = Math.floor(views);
+    }
+    if (Number.isFinite(likes) && likes > 0) {
+      out.likes = String(Math.floor(likes));
+      stats.likes = Math.floor(likes);
+    }
+    if (Number.isFinite(comments) && comments > 0) {
+      stats.comments = Math.floor(comments);
+    }
+    if (Object.keys(stats).length) out.stats = stats;
     if (duration) out.duration = duration;
-    if (Number.isFinite(views) && views > 0) out.views = Math.floor(views);
     if (uploaded) out.uploaded = uploaded;
     return out;
   }
@@ -414,17 +427,16 @@
     apiVersion: 1,
     key: 'swag_shortvideo',
     name: 'SWAG 短视频',
-    version: '1.1.0',
+    version: '1.1.2',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'shortvideo',
     language: 'zh-Hant',
     color: '#e83e8c',
-    description: '台湾与日本成人短视频，支持推荐流与 AES-128 HLS 原生播放',
+    description: 'SWAG 短视频，支持全部推荐流与 MP4 / AES-128 HLS 原生播放',
     homepage: `${BASE}/`,
     domains: ['swag.live'],
-    network: { mode: 'native', origin: BASE, vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: BASE },
+    network: { mode: 'native', vpnHint: true },
     imageHeaders: { Referer: `${BASE}/` },
     idPattern: '^[a-f0-9]{24}$',
     linkPatterns: ['swag\\.live/(?:post|message)/([a-f0-9]{24})(?:[/?#]|$)'],
@@ -448,105 +460,131 @@
     async videos(id) {
       const value = validId(id);
       const { data } = await apiGet(this, `/messages/${value}`);
-      if (!isFreeShort(data) || !isAsia(data)) {
-        throw Jmlis.error('UNSUPPORTED', '视频暂不可用');
+      if (!data || typeof data !== 'object') {
+        throw Jmlis.error('PARSE', '短视频数据无效');
       }
-      const asset = data.assets.find(
+      if (isPaidMessage(data)) {
+        throw Jmlis.error('LOGIN_REQUIRED', '视频需要原站解锁');
+      }
+      const assets = Array.isArray(data.assets) ? data.assets : [];
+      const sources = [];
+      const seenUrls = new Set();
+
+      const aesAsset = assets.find(
         (x) =>
           x &&
           x.aes === true &&
-          /^video\/(?:mp4|quicktime)$/i.test(String(x['content-type'] || '')) &&
+          /^video\//i.test(String(x['content-type'] || '')) &&
           ID_RE.test(String(x.id || '')) &&
-          x.url === `/assets/${x.id}/manifest.m3u8`,
+          typeof x.url === 'string' &&
+          /\.m3u8$/i.test(x.url),
       );
-      if (!asset) throw Jmlis.error('UNSUPPORTED', '视频暂不可用');
+      if (aesAsset) {
+        const clientId = uuidV4();
+        const sessionId = uuidV4();
+        const keyEncryptionKey = await Jmlis.crypto.sha256(clientId + sessionId);
+        const masterUrl = Jmlis.url.resolve(PUBLIC + '/', aesAsset.url);
+        const master = await fetchManifestText(this, masterUrl);
+        const lines = master.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+        if (lines[0] !== '#EXTM3U') throw Jmlis.error('PARSE', '短视频数据无效');
 
-      const clientId = uuidV4();
-      const sessionId = uuidV4();
-      const keyEncryptionKey = await Jmlis.crypto.sha256(clientId + sessionId);
-      const masterUrl = PUBLIC + asset.url;
-      const master = await fetchManifestText(this, masterUrl);
-      const lines = master.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
-      if (lines[0] !== '#EXTM3U') throw Jmlis.error('PARSE', '短视频数据无效');
-
-      const variants = [];
-      for (let i = 0; i < lines.length; i++) {
-        if (!lines[i].startsWith('#EXT-X-STREAM-INF:')) continue;
-        const size = lines[i].match(/(?:^|[:,])RESOLUTION=\d+x(\d+)/);
-        const next = lines[i + 1] || '';
-        if (
-          !size ||
-          !/^[a-z0-9_-]+\.m3u8$/i.test(next) ||
-          /(?:^|[:,])(?:AUDIO|VIDEO|SUBTITLES)=/.test(lines[i])
-        ) {
-          throw Jmlis.error('PARSE', '短视频数据无效');
+        const variants = [];
+        for (let i = 0; i < lines.length; i++) {
+          if (!lines[i].startsWith('#EXT-X-STREAM-INF:')) continue;
+          const size = lines[i].match(/(?:^|[:,])RESOLUTION=\d+x(\d+)/);
+          const next = lines[i + 1] || '';
+          if (!next || next.startsWith('#')) continue;
+          const resolved = Jmlis.url.resolve(masterUrl, next);
+          if (!resolved) continue;
+          variants.push({ url: resolved, quality: size ? Number(size[1]) : 0 });
         }
-        const resolved = Jmlis.url.resolve(masterUrl, next);
-        if (!resolved) throw Jmlis.error('PARSE', '短视频数据无效');
-        variants.push({ url: resolved, quality: Number(size[1]) });
-      }
-      if (!variants.length || variants.length > 8) {
-        throw Jmlis.error('PARSE', '短视频数据无效');
-      }
-
-      const keyCache = {};
-      const sources = [];
-      for (const variant of variants) {
-        const text = await fetchManifestText(this, variant.url);
-        const textLines = text.split(/\r?\n/);
-        if (!text.startsWith('#EXTM3U') || !textLines.includes('#EXT-X-ENDLIST')) {
-          throw Jmlis.error('PARSE', '短视频数据无效');
-        }
-        const output = [];
-        const variantKeys = {};
-        for (const line of textLines) {
-          if (!line.startsWith('#EXT-X-KEY:')) {
-            output.push(line);
-            continue;
-          }
-          const match = line.match(
-            /^#EXT-X-KEY:METHOD=AES-128,URI="https:\/\/mock\.url\/messages\/<message_id>\/assets\/([a-f0-9]{24})\/key",IV=0x([0-9a-f]{32})$/i,
-          );
-          if (!match || match[1] !== asset.id) {
-            throw Jmlis.error('PARSE', '短视频数据无效');
-          }
-          const keyPath = `/messages/${value}/assets/${asset.id}/key`;
-          const keyUrl = API + keyPath;
-          if (!keyCache[keyUrl]) {
-            const response = await apiGet(this, keyPath, {
-              headers: {
-                'X-Client-ID': clientId,
-                'X-Session-ID': sessionId,
-              },
-            });
-            const wrapped = response && response.data;
-            const nonce = String((wrapped && wrapped.nonce) || '');
-            const wrappedKey = String((wrapped && wrapped.wrapped_key) || '');
-            if (!/^[a-f0-9]{24}$/i.test(nonce) || !/^[a-f0-9]{64}$/i.test(wrappedKey)) {
-              throw Jmlis.error('PARSE', '短视频数据无效');
+        if (variants.length && variants.length <= 32) {
+          const keyCache = {};
+          for (const variant of variants) {
+            const text = await fetchManifestText(this, variant.url);
+            const textLines = text.split(/\r?\n/);
+            if (!text.startsWith('#EXTM3U')) continue;
+            const output = [];
+            const variantKeys = {};
+            for (const line of textLines) {
+              if (!line.startsWith('#EXT-X-KEY:')) {
+                output.push(line);
+                continue;
+              }
+              const match = line.match(
+                /^#EXT-X-KEY:METHOD=AES-128,URI="https:\/\/mock\.url\/messages\/<message_id>\/assets\/([a-f0-9]{24})\/key",IV=0x([0-9a-f]{32})$/i,
+              );
+              if (!match || match[1] !== aesAsset.id) {
+                output.push(line);
+                continue;
+              }
+              const keyPath = `/messages/${value}/assets/${aesAsset.id}/key`;
+              const keyUrl = API + keyPath;
+              if (!keyCache[keyUrl]) {
+                const response = await apiGet(this, keyPath, {
+                  headers: {
+                    'X-Client-ID': clientId,
+                    'X-Session-ID': sessionId,
+                  },
+                });
+                const wrapped = response && response.data;
+                const nonce = String((wrapped && wrapped.nonce) || '');
+                const wrappedKey = String((wrapped && wrapped.wrapped_key) || '');
+                if (!/^[a-f0-9]{24}$/i.test(nonce) || !/^[a-f0-9]{64}$/i.test(wrappedKey)) {
+                  throw Jmlis.error('PARSE', '短视频数据无效');
+                }
+                const bytes = aes256GcmDecrypt(wrappedKey, keyEncryptionKey, nonce);
+                if (!bytes || bytes.length !== 16) {
+                  throw Jmlis.error('PARSE', '短视频数据无效');
+                }
+                keyCache[keyUrl] = bytesToBase64(bytes);
+              }
+              variantKeys[keyUrl] = keyCache[keyUrl];
+              output.push(`#EXT-X-KEY:METHOD=AES-128,URI="${keyUrl}",IV=0x${match[2]}`);
             }
-            const bytes = aes256GcmDecrypt(wrappedKey, keyEncryptionKey, nonce);
-            if (!bytes || bytes.length !== 16) {
-              throw Jmlis.error('PARSE', '短视频数据无效');
+            if (seenUrls.has(variant.url)) continue;
+            seenUrls.add(variant.url);
+            const src = {
+              url: variant.url,
+              quality: variant.quality > 0 ? String(variant.quality) : 'auto',
+              label: variant.quality > 0 ? `${variant.quality}P` : 'HLS',
+              format: 'hls',
+              headers: { Referer: `${BASE}/` },
+            };
+            if (Object.keys(variantKeys).length) {
+              src.hls = { manifest: output.join('\n'), keys: variantKeys };
             }
-            keyCache[keyUrl] = bytesToBase64(bytes);
+            sources.push(src);
           }
-          variantKeys[keyUrl] = keyCache[keyUrl];
-          output.push(`#EXT-X-KEY:METHOD=AES-128,URI="${keyUrl}",IV=0x${match[2]}`);
         }
-        if (!Object.keys(variantKeys).length) {
-          throw Jmlis.error('PARSE', '短视频数据无效');
-        }
+      }
+
+      // Fallback / non-AES MP4 or HLS assets
+      for (const x of assets) {
+        if (!x || typeof x.url !== 'string') continue;
+        const mime = String(x['content-type'] || '').toLowerCase();
+        const isVideo = mime.startsWith('video/') || /\.(?:mp4|mov|m3u8)(?:$|\?)/i.test(x.url);
+        if (!isVideo) continue;
+        const u = publicHttpsUrl(x.url, PUBLIC);
+        if (!u || seenUrls.has(u.href)) continue;
+        seenUrls.add(u.href);
+        const isHls = /\.m3u8$/i.test(u.pathname) || mime.includes('mpegurl');
+        const h = Number(x.height) > 0 ? Math.round(Number(x.height)) : 0;
         sources.push({
-          url: variant.url,
-          quality: String(variant.quality),
-          label: `${variant.quality}P`,
-          format: 'hls',
+          url: u.href,
+          quality: h > 0 ? String(h) : (isHls ? 'auto' : '0'),
+          label: h > 0 ? `${h}P` : (isHls ? 'HLS' : '原画'),
+          format: isHls ? 'hls' : 'mp4',
           headers: { Referer: `${BASE}/` },
-          hls: { manifest: output.join('\n'), keys: variantKeys },
         });
       }
-      sources.sort((a, b) => Number(b.quality) - Number(a.quality));
+
+      if (!sources.length) throw Jmlis.error('UNSUPPORTED', '视频暂不可用');
+      sources.sort((a, b) => {
+        const qa = /^\d+$/.test(a.quality) ? Number(a.quality) : 0;
+        const qb = /^\d+$/.test(b.quality) ? Number(b.quality) : 0;
+        return qb - qa;
+      });
       sources[0].preferred = true;
       return sources;
     },

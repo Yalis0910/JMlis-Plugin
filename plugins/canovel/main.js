@@ -169,7 +169,7 @@
       uploaded: timeEl ? timeEl.attr('datetime') : '',
       cover: '',
       language: 'zh',
-      mediaKind: 'novel',
+      mediaType: 'novel',
     });
   }
 
@@ -199,7 +199,7 @@
     return {
       items,
       page,
-      hasNext: doc.selectFirst('.nextpostslink') !== null,
+      hasNext: doc.selectFirst('.nextpostslink, a.next, a[rel="next"], link[rel="next"]') !== null,
     };
   }
 
@@ -207,7 +207,7 @@
     apiVersion: 1,
     key: 'canovel',
     name: 'CA情色小说',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'novel',
     category: 'novel',
@@ -283,14 +283,35 @@
       const authorEl = main ? main.selectFirst('a[rel="author"]') : null;
       const author = authorEl ? Jmlis.utils.collapseWhitespace(authorEl.text()) : '';
 
-      const labelSet = new Set();
+      const catSet = new Set();
+      const tagSet = new Set();
       if (main) {
-        for (const a of main.select('.post-tags a, .post-category a')) {
+        for (const a of main.select('.post-category a')) {
           const name = Jmlis.utils.collapseWhitespace(a.text());
-          if (name) labelSet.add(name);
+          if (name) catSet.add(name);
+        }
+        for (const a of main.select('.post-tags a')) {
+          const name = Jmlis.utils.collapseWhitespace(a.text());
+          if (name) tagSet.add(name);
         }
       }
-      const labels = Array.from(labelSet);
+      const categories = Array.from(catSet);
+      const tagLabels = Array.from(tagSet);
+      const tagGroups = [];
+      if (categories.length) {
+        tagGroups.push({
+          namespace: 'category',
+          label: '分类',
+          tags: categories.map((name) => ({ name, keyword: name })),
+        });
+      }
+      if (tagLabels.length) {
+        tagGroups.push({
+          namespace: 'tag',
+          label: '标签',
+          tags: tagLabels.map((name) => ({ name, keyword: name })),
+        });
+      }
 
       const entryEl = main ? main.selectFirst('.entry') : null;
       const paras = await extractEntryParagraphs(entryEl, true);
@@ -309,18 +330,13 @@
         cover: '',
         url,
         language: 'zh',
-        mediaKind: 'novel',
+        mediaType: 'novel',
         authors: author ? [author] : [],
+        category: categories.join(' · '),
         uploaded: timeEl ? timeEl.attr('datetime') : '',
         chapters: null,
         singleChapterId: id,
-        tags: labels.length
-          ? [{
-            namespace: 'tag',
-            label: '标签',
-            tags: labels.map((name) => ({ name, keyword: name })),
-          }]
-          : [],
+        tags: tagGroups,
         description,
       };
     },
@@ -333,41 +349,63 @@
       }
 
       const startUrl = `${HOME}/article/${id}`;
-      const pagePathRe = new RegExp(`^/article/${id}(?:/\\d+)?/?$`);
-      const paragraphs = [];
-      const seen = new Set();
-      const pending = [startUrl];
+      const pagePathRe = new RegExp(`^/article/${id}(?:/(\\d+))?/?$`);
+      const paragraphsByPage = new Map();
+      const fetchedPages = new Set();
+      const pendingByPage = new Map([[1, startUrl]]);
       let title = '';
 
-      while (pending.length) {
-        const pageUrl = pending.shift();
+      while (pendingByPage.size) {
+        const sortedPending = [...pendingByPage.keys()].sort((a, b) => a - b);
+        const pageNum = sortedPending[0];
+        const pageUrl = pendingByPage.get(pageNum);
+        pendingByPage.delete(pageNum);
         const normKey = pageUrl.split('#')[0];
-        if (seen.has(normKey)) continue;
-        if (seen.size >= MAX_CONTENT_PAGES) {
+        if (fetchedPages.has(pageNum)) continue;
+        if (fetchedPages.size >= MAX_CONTENT_PAGES) {
           throw Jmlis.error('PARSE', '小说正文分页无效');
         }
-        seen.add(normKey);
+        fetchedPages.add(pageNum);
 
         const doc = await fetchDoc(this, normKey);
+        let main = null;
+        for (const art of doc.select('article')) {
+          if (art.selectFirst('h1.post-title')) {
+            main = art;
+            break;
+          }
+        }
+        if (!main) main = doc.selectFirst('article');
+
         if (!title) {
-          const h1 = doc.selectFirst('h1.post-title');
+          const h1 = main ? main.selectFirst('h1.post-title') : doc.selectFirst('h1.post-title');
           title = h1 ? Jmlis.utils.collapseWhitespace(h1.text()) : '';
         }
 
         for (const a of doc.select('.page-links a[href], .wp-pagenavi a[href], nav.pagination a[href]')) {
           const u = Jmlis.url.parse(a.attr('href'), normKey);
           if (!u || u.protocol !== 'https:' || u.hostname !== HOST) continue;
-          if (!pagePathRe.test(u.pathname)) continue;
+          const pm = pagePathRe.exec(u.pathname);
+          if (!pm) continue;
+          const nextNum = pm[1] ? Number(pm[1]) : 1;
+          if (!Number.isSafeInteger(nextNum) || nextNum < 1) continue;
           const nextUrl = u.href.split('#')[0];
-          if (!seen.has(nextUrl)) pending.push(nextUrl);
+          if (!fetchedPages.has(nextNum) && !pendingByPage.has(nextNum)) {
+            pendingByPage.set(nextNum, nextUrl);
+          }
         }
 
-        const entryEl = doc.selectFirst('article .entry');
-        const part = await extractEntryParagraphs(entryEl, false);
+        const entryEl = main ? main.selectFirst('.entry') : doc.selectFirst('article .entry');
+        const part = await extractEntryParagraphs(entryEl, true);
         if (!part.length) {
           throw Jmlis.error('PARSE', '小说正文为空或受限');
         }
-        for (const p of part) paragraphs.push(p);
+        paragraphsByPage.set(pageNum, part);
+      }
+
+      const paragraphs = [];
+      for (const pageNum of [...paragraphsByPage.keys()].sort((a, b) => a - b)) {
+        for (const p of paragraphsByPage.get(pageNum)) paragraphs.push(p);
       }
 
       return { title, paragraphs };

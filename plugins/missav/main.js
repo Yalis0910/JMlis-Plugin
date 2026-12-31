@@ -55,16 +55,14 @@
     return value;
   }
 
-  function identity(id, label = '') {
-    const code = id.replace(/(?:-(?:uncensored-leak|uncensored|chinese-subtitle|english-subtitle))+$/, '');
+  function editionBadge(id, label = '') {
     const text = id + ' ' + label;
-    const editions = [];
-    if (/uncensored-leak|无码流出|無碼流出/i.test(text)) editions.push('无码流出');
-    else if (/uncensored|无码|無碼|無修正/i.test(text)) editions.push('无码');
-    if (/chinese-subtitle|中文字幕|中文\s*字幕/i.test(text)) editions.push('中文字幕');
-    if (/english-subtitle|英文字幕/i.test(text)) editions.push('英文字幕');
-    const workCode = /^(?:\d{0,4}[a-z]{2,12}-\d{2,8}[a-z]?|fc2-ppv-\d{2,12})$/i.test(code) ? code.toUpperCase() : '';
-    return { workCode, editions };
+    const parts = [];
+    if (/uncensored-leak|无码流出|無碼流出/i.test(text)) parts.push('无码流出');
+    else if (/uncensored|无码|無碼|無修正/i.test(text)) parts.push('无码');
+    if (/chinese-subtitle|中文字幕|中文\s*字幕/i.test(text)) parts.push('中字');
+    else if (/english-subtitle|英文字幕/i.test(text)) parts.push('英字');
+    return parts.join(' ');
   }
 
   function formatDuration(seconds) {
@@ -110,35 +108,17 @@
       seen.add(m[1]);
       const duration = (card.text().match(/\b(?:\d+:)?\d{1,2}:\d{2}\b/) || [''])[0];
       const editionLabels = card.__raw ? visibleSpanText(card.__raw) : '';
-      out.push({
+      const badge = editionBadge(m[1], editionLabels);
+      const item = {
         id: m[1],
         title,
         cover: coverUrl.href,
         coverAspect: 16 / 9,
         duration,
-        mediaKind: 'video',
-        ...identity(m[1], editionLabels),
-      });
-    }
-    return out;
-  }
-
-  function parseVariants(doc, id, title, cover) {
-    const current = identity(id).workCode;
-    if (!current) return [];
-    const out = [];
-    const seen = new Set();
-    for (const a of doc.select('a[href]')) {
-      const u = Jmlis.url.parse(a.attr('href') || '', BASE);
-      if (!u || u.origin !== BASE || u.search || u.hash) continue;
-      const match = /^\/(?:dm\d*\/)?cn\/([a-z0-9][a-z0-9-]{1,120})$/.exec(u.pathname);
-      if (!match || match[1] === id || seen.has(match[1])) continue;
-      const label = Jmlis.utils.collapseWhitespace(a.text());
-      const idInfo = identity(match[1], label);
-      if (idInfo.workCode !== current) continue;
-      if (!idInfo.editions.length && /原版|原作|original/i.test(label)) idInfo.editions.push('原版');
-      seen.add(match[1]);
-      out.push({ id: match[1], title, cover, coverAspect: 16 / 9, ...idInfo });
+        mediaType: 'video',
+      };
+      if (badge) item.badge = badge;
+      out.push(item);
     }
     return out;
   }
@@ -189,6 +169,75 @@
     return [...found.entries()]
       .sort((a, b) => b[0] - a[0])
       .map(([quality, url]) => ({ quality, url }));
+  }
+
+  async function expandMasterPlaylist(ctx, masterUrl, headers, wantedQuality) {
+    try {
+      const res = await ctx.http.get(masterUrl, { headers, timeout: 8000 });
+      const body = String((res && res.body) || '');
+      if (
+        !res ||
+        res.status < 200 ||
+        res.status >= 300 ||
+        !/^\uFEFF?#EXTM3U/.test(body) ||
+        !/#EXT-X-STREAM-INF/i.test(body)
+      ) {
+        return null;
+      }
+      const lines = body.replace(/\r/g, '').split('\n');
+      const byQuality = new Map();
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
+        let uri = '';
+        for (let j = i + 1; j < lines.length; j++) {
+          const next = lines[j].trim();
+          if (!next) continue;
+          if (next.startsWith('#')) {
+            if (next.startsWith('#EXT-X-STREAM-INF:')) break;
+            continue;
+          }
+          uri = next;
+          break;
+        }
+        if (!uri) continue;
+        const resolved = isPublicHttpsUrl(uri, masterUrl);
+        if (!resolved) continue;
+        const resMatch = /RESOLUTION=\s*(\d+)\s*x\s*(\d+)/i.exec(line);
+        const bwMatch = /BANDWIDTH=\s*(\d+)/i.exec(line);
+        let qNum = resMatch ? Number(resMatch[2]) : 0;
+        if (!qNum || qNum < 144 || qNum > 4320) {
+          if (bwMatch) {
+            const bw = Number(bwMatch[1]);
+            if (bw >= 4000000) qNum = 1080;
+            else if (bw >= 1800000) qNum = 720;
+            else if (bw >= 900000) qNum = 480;
+            else qNum = 360;
+          } else {
+            continue;
+          }
+        }
+        const bandwidth = bwMatch ? Number(bwMatch[1]) : 0;
+        const prev = byQuality.get(qNum);
+        if (!prev || bandwidth > prev.bandwidth) {
+          byQuality.set(qNum, { quality: qNum, url: resolved.href, bandwidth });
+        }
+      }
+      if (!byQuality.size) return null;
+      const sorted = [...byQuality.values()].sort((a, b) => b.quality - a.quality);
+      const wanted = Number(wantedQuality) || 1080;
+      const preferredQ = (sorted.find((s) => s.quality <= wanted) || sorted[sorted.length - 1]).quality;
+      return sorted.map((s) => ({
+        url: s.url,
+        quality: String(s.quality),
+        label: `${s.quality}P`,
+        format: 'hls',
+        preferred: s.quality === preferredQ,
+        headers,
+      }));
+    } catch (_) {
+      return null;
+    }
   }
 
   // Pure JS UTF-8 + SHA-1 + HMAC-SHA1 (for Recombee frontend_sign)
@@ -304,6 +353,56 @@
     return { html: body, doc: await Jmlis.html.parse(body) };
   }
 
+  async function getSavedPage(ctx, page) {
+    const params = page > 1 ? { page: String(page) } : {};
+    const res = await ctx.http.get(`${BASE}/cn/saved`, { params, followRedirects: false });
+    const body = String((res && res.body) || '');
+    if (res.status === 403 && isChallengeHtml(body)) {
+      throw Jmlis.error('CLOUDFLARE', '需要完成 Cloudflare 安全验证');
+    }
+    if (res.status === 401 || res.status === 403) {
+      throw Jmlis.error('LOGIN_REQUIRED', '请先登录');
+    }
+    if (res.status >= 300 && res.status < 400) {
+      const loc = String((res.headers && (res.headers.location || res.headers.Location)) || '');
+      if (/login|signin|auth/i.test(loc)) {
+        throw Jmlis.error('LOGIN_REQUIRED', '请先登录');
+      }
+      const next = isPublicHttpsUrl(loc, `${BASE}/cn/saved`);
+      if (!next || next.origin !== BASE) {
+        throw Jmlis.error('LOGIN_REQUIRED', '请先登录');
+      }
+      const follow = await ctx.http.get(next.href);
+      const followBody = String((follow && follow.body) || '');
+      if (follow.status === 403 && isChallengeHtml(followBody)) {
+        throw Jmlis.error('CLOUDFLARE', '需要完成 Cloudflare 安全验证');
+      }
+      if (follow.status === 401 || follow.status === 403 || /\/login/i.test(String(follow.url || ''))) {
+        throw Jmlis.error('LOGIN_REQUIRED', '请先登录');
+      }
+      if (follow.status < 200 || follow.status >= 300) {
+        throw Jmlis.error('HTTP', `MissAV 返回 HTTP ${follow.status}`, { statusCode: follow.status });
+      }
+      const followDoc = await Jmlis.html.parse(followBody);
+      if (followDoc.selectFirst('input[type="password"]')) {
+        throw Jmlis.error('LOGIN_REQUIRED', '请先登录');
+      }
+      return { html: followBody, doc: followDoc };
+    }
+    if (res.status < 200 || res.status >= 300) {
+      throw Jmlis.error('HTTP', `MissAV 返回 HTTP ${res.status}`, { statusCode: res.status });
+    }
+    if (/\/login/i.test(String(res.url || ''))) {
+      throw Jmlis.error('LOGIN_REQUIRED', '请先登录');
+    }
+    if (body.length > 4 * 1024 * 1024) throw Jmlis.error('PARSE', '影片页面过大');
+    const doc = await Jmlis.html.parse(body);
+    if (doc.selectFirst('input[type="password"]')) {
+      throw Jmlis.error('LOGIN_REQUIRED', '请先登录');
+    }
+    return { html: body, doc };
+  }
+
   async function categoryDirectory(ctx) {
     if (categoryCache && Date.now() - categoryCache.time < 120000) return categoryCache.values;
     const values = new Map();
@@ -401,15 +500,17 @@
       if (!ID_RE.test(itemId) || itemId === id || seen.has(itemId)) continue;
       seen.add(itemId);
       const code = itemId.toUpperCase().replace(/-(?:UNCENSORED-LEAK|CHINESE-SUBTITLE|ENGLISH-SUBTITLE)$/, '');
-      out.push({
+      const badge = editionBadge(itemId);
+      const item = {
         id: itemId,
         title: vals.title_cn ? `${code} ${vals.title_cn}` : code,
-        ...identity(itemId),
         cover: `https://fourhoi.com/${itemId}/cover-t.jpg`,
         coverAspect: 16 / 9,
         duration: formatDuration(vals.duration),
-        mediaKind: 'video',
-      });
+        mediaType: 'video',
+      };
+      if (badge) item.badge = badge;
+      out.push(item);
     }
     return out;
   }
@@ -427,7 +528,7 @@
     apiVersion: 1,
     key: 'missav',
     name: 'MissAV',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'jav',
@@ -436,18 +537,17 @@
     description: '真人成人视频，支持多清晰度 HLS 播放、分类筛选、相关推荐与原站收藏（需过盾）',
     homepage: BASE,
     domains: ['missav.ai', 'recombee.com'],
-    network: { mode: 'browser', origin: BASE, vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: BASE },
+    network: { mode: 'browser', vpnHint: true },
     imageHeaders: { Referer: `${BASE}/` },
     account: {
       type: 'cookies',
-      title: '站点账号（登录后可使用原站收藏）',
-      required: false,
       loginUrl: BASE,
       cookieUrl: BASE,
       requiredCookies: [],
     },
-    linkPatterns: ['missav\\.ai/(?:dm\\d*/)?(?:(?:cn|ja|en|ko|zh)/)?([a-z0-9][a-z0-9-]*)(?:[?#]|$)'],
+    linkPatterns: [
+      'missav\\.ai/(?:dm\\d*/)?(?:(?:cn|ja|en|ko|zh)/)?(?!(?:new|release|today-hot|weekly-hot|monthly-hot|genres|actresses|makers|series|directors|labels|search|saved|login|logout|register|settings|playlist|playlists|chinese-subtitle|english-subtitle|uncensored-leak|uncensored|dm\\d+|cn|ja|en|ko|zh)(?:[/?#]|$))([a-z0-9][a-z0-9-]{1,120})(?:[?#]|$)',
+    ],
     idPattern: '^[a-z0-9][a-z0-9-]{1,120}$',
     settings: [
       {
@@ -509,13 +609,14 @@
 
     async search(req = {}) {
       const filters = req.filters || {};
+      const sort = ['released_at', 'published_at', 'saved'].includes(filters.sort) ? filters.sort : 'released_at';
+      const sortParams = sort === 'released_at' ? {} : { sort };
       if (typeof filters.category === 'string' && CATEGORY_FILTER_RE.test(filters.category)) {
-        return listing(this, filters.category, req);
+        return listing(this, filters.category, req, sortParams);
       }
       const keyword = String(req.keyword || '').trim();
       if (!keyword) return { items: [], page: 1, totalPages: 1, hasNext: false };
-      const sort = ['released_at', 'published_at', 'saved'].includes(filters.sort) ? filters.sort : 'released_at';
-      return listing(this, '/cn/search/' + encodeURIComponent(keyword), req, sort === 'released_at' ? {} : { sort });
+      return listing(this, '/cn/search/' + encodeURIComponent(keyword), req, sortParams);
     },
 
     async detail(value) {
@@ -529,44 +630,89 @@
       const title = Jmlis.utils.collapseWhitespace((h1 ? h1.text() : '') || meta('og:title'));
       if (!title) throw Jmlis.error('NOT_FOUND', '影片不存在');
 
-      const tags = [];
+      const groupOrder = ['actresses', 'makers', 'series', 'genres', 'directors', 'labels'];
+      const groupLabels = {
+        actresses: '女优',
+        makers: '厂商',
+        series: '系列',
+        genres: '类型',
+        directors: '导演',
+        labels: '标签',
+      };
+      const buckets = {
+        actresses: [],
+        makers: [],
+        series: [],
+        genres: [],
+        directors: [],
+        labels: [],
+      };
+      const seenByGroup = {
+        actresses: new Set(),
+        makers: new Set(),
+        series: new Set(),
+        genres: new Set(),
+        directors: new Set(),
+        labels: new Set(),
+      };
       const actors = [];
-      const editionParts = [];
+      let firstActressPath = '';
       for (const a of doc.select('.space-y-2 a[href]')) {
         const href = a.attr('href') || '';
-        if (/\/cn\/(?:chinese-subtitle|english-subtitle|uncensored-leak|uncensored)(?:[?#]|$)/.test(href)) {
-          editionParts.push(href);
-        }
         const match = /^https:\/\/missav\.ai(\/(?:dm\d*\/)?cn\/(genres|actresses|makers|series|directors|labels)\/[^?#]+)$/.exec(href);
         const name = Jmlis.utils.collapseWhitespace(a.text());
         if (!match || !name) continue;
-        if (match[2] === 'actresses') actors.push(name);
-        tags.push({ name, keyword: '', filters: { category: match[1] } });
+        const kind = match[2];
+        if (!seenByGroup[kind].has(match[1])) {
+          seenByGroup[kind].add(match[1]);
+          buckets[kind].push({ name, keyword: '', filters: { category: match[1] } });
+          if (kind === 'actresses') {
+            actors.push(name);
+            if (!firstActressPath) firstActressPath = match[1];
+          }
+        }
       }
+      const tags = groupOrder
+        .filter((k) => buckets[k].length > 0)
+        .map((k) => ({ namespace: k, label: groupLabels[k], tags: buckets[k] }));
 
-      const cover = meta('og:image');
+      const coverUrl = isPublicHttpsUrl(meta('og:image'));
       const timeEl = doc.selectFirst('time[datetime]');
       const uploaded = timeEl ? String(timeEl.attr('datetime') || '').slice(0, 10) : '';
-      const qualities = mediaSources(html).map((s) => s.quality);
 
-      return {
+      let isFavorited = null;
+      const viewMatch = /\/api\/items\/([a-zA-Z0-9_-]+)\/view/.exec(html);
+      if (viewMatch) {
+        try {
+          const state = await this.http.json(`${BASE}/api/items/${viewMatch[1]}/view`);
+          if (state && state.user && typeof state.saved === 'boolean') {
+            isFavorited = state.saved;
+          }
+        } catch (_) {}
+      }
+
+      const detail = {
         id,
         title,
-        cover,
+        cover: coverUrl ? coverUrl.href : '',
         coverAspect: 16 / 9,
         url: `${BASE}/cn/${id}`,
-        ...identity(id, editionParts.join(' ')),
-        variants: parseVariants(doc, id, title, cover),
         authors: actors,
         description: meta('og:description'),
         uploaded,
         duration: formatDuration(meta('og:video:duration')),
-        tags: tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [],
+        tags,
         chapters: null,
         singleChapterId: id,
-        mediaKind: 'video',
-        qualities,
+        mediaType: 'video',
       };
+      if (firstActressPath) {
+        detail.authorSearch = { filters: { category: firstActressPath } };
+      }
+      if (isFavorited !== null) {
+        detail.isFavorited = isFavorited;
+      }
+      return detail;
     },
 
     async related(value, req = {}) {
@@ -587,10 +733,24 @@
         .map((payload) => (payload.match(/https:\/\/[^'"\s;]+\/playlist\.m3u8(?:\?[^'"\s;]*)?/) || [])[0])
         .find(Boolean);
       if (master) {
+        const expanded = await expandMasterPlaylist(this, master, headers, wanted);
+        if (expanded && expanded.length) return expanded;
+        const fallbackSources = mediaSources(html);
+        if (fallbackSources.length) {
+          const preferred = (fallbackSources.find((s) => s.quality <= wanted) || fallbackSources[fallbackSources.length - 1]).quality;
+          return fallbackSources.map((s) => ({
+            url: s.url,
+            quality: String(s.quality),
+            label: `${s.quality}P`,
+            format: 'hls',
+            preferred: s.quality === preferred,
+            headers,
+          }));
+        }
         return [{
           url: master,
-          quality: String(wanted),
-          label: `${wanted}P`,
+          quality: 'auto',
+          label: '自动',
           format: 'hls',
           preferred: true,
           headers,
@@ -598,7 +758,7 @@
       }
       const sources = mediaSources(html);
       if (!sources.length) throw Jmlis.error('UNSUPPORTED', '此影片没有可用的 HLS 清晰度');
-      const preferred = (sources.find((s) => s.quality <= wanted) || sources[0]).quality;
+      const preferred = (sources.find((s) => s.quality <= wanted) || sources[sources.length - 1]).quality;
       return sources.map((s) => ({
         url: s.url,
         quality: String(s.quality),
@@ -607,6 +767,23 @@
         preferred: s.quality === preferred,
         headers,
       }));
+    },
+
+    async favoriteFolders() {
+      await getSavedPage(this, 1);
+      return [{ id: 'saved', name: '原站收藏' }];
+    },
+
+    async favorites(req = {}) {
+      const page = Math.max(1, Math.floor(Number(req && req.page) || 1));
+      const { doc } = await getSavedPage(this, page);
+      const items = parseCards(doc);
+      let totalPages = page;
+      for (const a of doc.select('a[href]')) {
+        const m = /[?&]page=(\d+)/.exec(a.attr('href') || '');
+        if (m) totalPages = Math.max(totalPages, Number(m[1]));
+      }
+      return { items, page, totalPages, hasNext: page < totalPages };
     },
 
     async checkAccount() {
@@ -635,9 +812,6 @@
           try { await this.cookies.remove(BASE, name); } catch (_) {}
         }
         try { await this.cookies.clear(); } catch (_) {}
-      }
-      if (this.store) {
-        try { await this.store.remove('account'); } catch (_) {}
       }
       categoryCache = null;
       recombeeUser = '';

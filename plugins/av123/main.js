@@ -62,42 +62,83 @@
     return `${Math.floor(n / 3600)}:${String(Math.floor(n / 60) % 60).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
   }
 
-  function identity(id, labels = '') {
-    const code = id.replace(/(?:-(?:uncensored-leaked|uncensored|chinese-subtitle|english-subtitle))+$/, '');
-    const editions = [];
+  function editionBadge(id, labels = '') {
     const text = id + ' ' + labels;
-    if (/uncensored-leaked/i.test(text)) editions.push('无码流出');
-    else if (/uncensored|无码|無碼/i.test(text)) editions.push('无码');
-    else if (/有码|有碼|^censored$/i.test(String(labels || '').trim())) editions.push('有码');
-    if (/chinese-subtitle|中文字幕/i.test(text)) editions.push('中文字幕');
-    if (/english-subtitle|英文字幕/i.test(text)) editions.push('英文字幕');
-    const workCode = /^(?:\d{0,4}[a-z]{2,12}-\d{2,8}[a-z]?|fc2-ppv-\d{2,12})$/i.test(code) ? code.toUpperCase() : '';
-    return { workCode, editions };
+    const parts = [];
+    if (/uncensored-leaked/i.test(text)) parts.push('无码流出');
+    else if (/uncensored|无码|無碼/i.test(text)) parts.push('无码');
+    if (/chinese-subtitle|中文字幕/i.test(text)) parts.push('中字');
+    else if (/english-subtitle|英文字幕/i.test(text)) parts.push('英字');
+    return parts.join(' ');
   }
 
-  function hasClass(el, cls) {
-    const raw = ` ${String((el && el.attr('class')) || '').replace(/\s+/g, ' ').trim()} `;
-    return raw.includes(` ${cls} `);
-  }
-
-  function parseVariants(doc, id) {
-    const code = identity(id).workCode;
-    const items = [];
-    if (!code) return items;
-    const seen = new Set();
-    for (const a of doc.select('a[href]')) {
-      const u = Jmlis.url.parse(a.attr('href') || '', BASE);
-      if (!u || u.origin !== BASE || u.search || u.hash) continue;
-      const match = /^\/cn\/v\/([a-z0-9][a-z0-9_-]{1,120})$/.exec(u.pathname);
-      if (!match || match[1] === id || seen.has(match[1])) continue;
-      const labelText = Jmlis.utils.collapseWhitespace(a.text());
-      const idInfo = identity(match[1], hasClass(a, 'watch__version') ? labelText : '');
-      if (idInfo.workCode === code) {
-        seen.add(match[1]);
-        items.push({ id: match[1], title: labelText || match[1].toUpperCase(), ...idInfo });
+  async function expandMasterPlaylist(ctx, masterUrl, headers, wantedQuality) {
+    try {
+      const res = await ctx.http.get(masterUrl, { headers, timeout: 8000 });
+      const body = String((res && res.body) || '');
+      if (
+        !res ||
+        res.status < 200 ||
+        res.status >= 300 ||
+        !/^\uFEFF?#EXTM3U/.test(body) ||
+        !/#EXT-X-STREAM-INF/i.test(body)
+      ) {
+        return null;
       }
+      const lines = body.replace(/\r/g, '').split('\n');
+      const byQuality = new Map();
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
+        let uri = '';
+        for (let j = i + 1; j < lines.length; j++) {
+          const next = lines[j].trim();
+          if (!next) continue;
+          if (next.startsWith('#')) {
+            if (next.startsWith('#EXT-X-STREAM-INF:')) break;
+            continue;
+          }
+          uri = next;
+          break;
+        }
+        if (!uri) continue;
+        const resolved = isPublicHttpsUrl(uri, masterUrl);
+        if (!resolved) continue;
+        const resMatch = /RESOLUTION=\s*(\d+)\s*x\s*(\d+)/i.exec(line);
+        const bwMatch = /BANDWIDTH=\s*(\d+)/i.exec(line);
+        let qNum = resMatch ? Number(resMatch[2]) : 0;
+        if (!qNum || qNum < 144 || qNum > 4320) {
+          if (bwMatch) {
+            const bw = Number(bwMatch[1]);
+            if (bw >= 4000000) qNum = 1080;
+            else if (bw >= 1800000) qNum = 720;
+            else if (bw >= 900000) qNum = 480;
+            else qNum = 360;
+          } else {
+            continue;
+          }
+        }
+        const bandwidth = bwMatch ? Number(bwMatch[1]) : 0;
+        const prev = byQuality.get(qNum);
+        if (!prev || bandwidth > prev.bandwidth) {
+          byQuality.set(qNum, { quality: qNum, url: resolved.href, bandwidth });
+        }
+      }
+      if (!byQuality.size) return null;
+      const sorted = [...byQuality.values()].sort((a, b) => b.quality - a.quality);
+      const wanted = Number(wantedQuality) || 1080;
+      const preferredQ = (sorted.find((s) => s.quality <= wanted) || sorted[sorted.length - 1]).quality;
+      return sorted.map((s) => ({
+        url: s.url,
+        quality: String(s.quality),
+        label: `${s.quality}P`,
+        format: 'hls',
+        preferred: s.quality === preferredQ,
+        headers,
+      }));
+    } catch (_) {
+      return null;
     }
-    return items;
   }
 
   async function getPage(ctx, path, params = {}) {
@@ -129,15 +170,17 @@
       seen.add(m[1]);
       const durEl = card.selectFirst('.card__dur');
       const badgeEl = card.selectFirst('.card__badge');
-      items.push({
+      const badge = editionBadge(m[1], badgeEl ? badgeEl.text() : '');
+      const item = {
         id: m[1],
         title,
         cover: coverUrl ? coverUrl.href : '',
         coverAspect: 16 / 9,
         duration: durEl ? formatDuration(durEl.text()) : '',
-        mediaKind: 'video',
-        ...identity(m[1], badgeEl ? badgeEl.text() : ''),
-      });
+        mediaType: 'video',
+      };
+      if (badge) item.badge = badge;
+      items.push(item);
     }
     return items;
   }
@@ -184,15 +227,17 @@
       const lower = String(it.code).trim().toLowerCase();
       const digest = await Jmlis.crypto.md5(lower);
       const prefix = String(digest || '').slice(0, 2);
-      return {
+      const badge = editionBadge(lower);
+      const item = {
         id: lower,
         title: it.code + (it.title_cn ? ' — ' + it.title_cn : ''),
-        ...identity(lower),
         cover: `https://icdn.123av.me/img2/s360/${prefix}/${lower}/cover.jpg`,
         coverAspect: 16 / 9,
         duration: formatDuration(it.duration),
-        mediaKind: 'video',
+        mediaType: 'video',
       };
+      if (badge) item.badge = badge;
+      return item;
     });
     return items;
   }
@@ -277,7 +322,7 @@
     apiVersion: 1,
     key: 'av123',
     name: '123AV',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'jav',
@@ -286,8 +331,7 @@
     description: 'JAV 视频，支持推荐、热门、分类范围筛选、搜索与 HLS 播放（需过盾）',
     homepage: BASE,
     domains: ['123av.com', 'sadie-shop.site'],
-    network: { mode: 'browser', origin: BASE, vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: MEDIA_ORIGIN },
+    network: { mode: 'browser', vpnHint: true },
     imageHeaders: { Referer: `${BASE}/` },
     linkPatterns: ['123av\\.com/(?:en|cn|tw|ja|ko|th|ms|id|fil|hi|vi|de|fr)/v/([a-z0-9][a-z0-9_-]{1,120})(?:[/?#]|$)'],
     idPattern: '^[a-z0-9][a-z0-9_-]{1,120}$',
@@ -320,8 +364,8 @@
         layout: 'grid',
         pagination: 'paged',
         options: [
-          { key: 'range', label: '分类范围', type: 'select', default: '0', dynamic: true, options: [] },
-          { key: 'category', label: '分类', type: 'select', default: '', dynamic: true, dependsOn: ['range'], options: [] },
+          { key: 'range', label: '分类范围', default: '0', dynamic: true, options: [] },
+          { key: 'category', label: '分类', default: '', dynamic: true, dependsOn: ['range'], options: [] },
         ],
       },
     ],
@@ -377,14 +421,35 @@
       const title = h1 ? Jmlis.utils.collapseWhitespace(h1.text()) : '';
       if (!title) throw Jmlis.error('NOT_FOUND', '影片不存在');
 
-      const episode = parseEpisodes(doc)[0];
-      const poster = episode && /[?&]poster=([^&]+)/.exec(episode.url);
+      const episodes = parseEpisodes(doc);
+      const firstEpisode = episodes[0];
+      const poster = firstEpisode && /[?&]poster=([^&]+)/.exec(firstEpisode.url);
       let cover = '';
       try { cover = poster ? decodeURIComponent(poster[1]) : ''; } catch (_) {}
-      const coverUrl = isPublicHttpsUrl(cover);
+      let coverUrl = isPublicHttpsUrl(cover);
+      if (!coverUrl) {
+        const ogImg = doc.selectFirst('meta[property="og:image"]');
+        coverUrl = ogImg ? isPublicHttpsUrl(ogImg.attr('content') || '') : null;
+      }
 
+      const groupOrder = ['actresses', 'makers', 'series', 'genres', 'tags'];
+      const groupLabels = {
+        actresses: '女优',
+        makers: '厂商',
+        series: '系列',
+        genres: '类型',
+        tags: '标签',
+      };
+      const buckets = { actresses: [], makers: [], series: [], genres: [], tags: [] };
+      const seenByGroup = {
+        actresses: new Set(),
+        makers: new Set(),
+        series: new Set(),
+        genres: new Set(),
+        tags: new Set(),
+      };
       const authors = [];
-      const tags = [];
+      let firstActressPath = '';
       let duration = '';
       let uploaded = '';
       for (const row of doc.select('.watch__info-row')) {
@@ -397,14 +462,32 @@
         for (const a of row.select('a[href]')) {
           const path = a.attr('href') || '';
           const label = Jmlis.utils.collapseWhitespace(a.text());
-          if (!CATEGORY_FILTER_RE.test(path) || !label) continue;
-          if (path.startsWith('/cn/actresses/')) authors.push(label);
-          tags.push({ name: label, keyword: '', filters: { category: path } });
+          const gm = /^\/cn\/(genres|actresses|makers|series|tags)\/[a-z0-9_%+-]+$/i.exec(path);
+          if (!gm || !label) continue;
+          const kind = gm[1].toLowerCase();
+          if (!seenByGroup[kind].has(path)) {
+            seenByGroup[kind].add(path);
+            buckets[kind].push({ name: label, keyword: '', filters: { category: path } });
+            if (kind === 'actresses') {
+              authors.push(label);
+              if (!firstActressPath) firstActressPath = path;
+            }
+          }
         }
       }
+      const tags = groupOrder
+        .filter((k) => buckets[k].length > 0)
+        .map((k) => ({ namespace: k, label: groupLabels[k], tags: buckets[k] }));
+      const chapters = episodes.length > 1
+        ? episodes.map((ep, i) => ({
+            id: String(i + 1),
+            title: Jmlis.utils.collapseWhitespace(String(ep.name || ep.title || ep.label || `线路 ${i + 1}`)),
+            mediaType: 'video',
+          }))
+        : null;
       const descEl = doc.selectFirst('.watch__desc-text');
       const related = await relatedItems(this, doc, id);
-      return {
+      const detail = {
         id,
         title,
         cover: coverUrl ? coverUrl.href : '',
@@ -413,15 +496,17 @@
         authors,
         duration,
         uploaded,
-        ...identity(id),
-        variants: parseVariants(doc, id),
         description: descEl ? Jmlis.utils.collapseWhitespace(descEl.text()) : '',
-        tags: tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [],
-        chapters: null,
-        singleChapterId: id,
-        mediaKind: 'video',
+        tags,
+        chapters,
+        singleChapterId: chapters ? null : id,
+        mediaType: 'video',
         related,
       };
+      if (firstActressPath) {
+        detail.authorSearch = { filters: { category: firstActressPath } };
+      }
+      return detail;
     },
 
     async related(value, req = {}) {
@@ -432,10 +517,14 @@
       return { items: await relatedItems(this, doc, id), page, hasNext: false };
     },
 
-    async videos(value) {
+    async videos(value, chapterId) {
       const id = validId(value);
       const doc = await getPage(this, '/cn/v/' + id);
-      const episode = parseEpisodes(doc)[0];
+      const episodes = parseEpisodes(doc);
+      if (!episodes.length) throw Jmlis.error('UNSUPPORTED', '播放线路暂不可用');
+      const rawCh = chapterId == null || chapterId === '' || chapterId === '_' || chapterId === id ? '1' : String(chapterId);
+      const idx = /^[1-9][0-9]?$/.test(rawCh) ? Number(rawCh) - 1 : 0;
+      const episode = episodes[idx] || episodes[0];
       if (!episode) throw Jmlis.error('UNSUPPORTED', '播放线路暂不可用');
       const tokenMatch = /\/e\/([a-z0-9_]+)/i.exec(episode.url);
       if (!tokenMatch) throw Jmlis.error('UNSUPPORTED', '播放线路暂不可用');
@@ -455,14 +544,17 @@
       if (typeof url !== 'string' || !/^https:\/\/[^\s#]+\.m3u8(?:\?[^\s#]*)?$/.test(url)) {
         throw Jmlis.error('UNSUPPORTED', '此影片没有可用的 HLS 清晰度');
       }
-      const quality = Number(this.settings && this.settings.quality) || 1080;
+      const wanted = Number(this.settings && this.settings.quality) || 1080;
+      const headers = { Referer: referer, Origin: MEDIA_ORIGIN };
+      const expanded = await expandMasterPlaylist(this, url, headers, wanted);
+      if (expanded && expanded.length) return expanded;
       return [{
         url,
-        quality: String(quality),
-        label: '原画',
+        quality: 'auto',
+        label: '自动',
         format: 'hls',
         preferred: true,
-        headers: { Referer: referer, Origin: MEDIA_ORIGIN },
+        headers,
       }];
     },
   });

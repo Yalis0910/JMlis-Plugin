@@ -19,8 +19,18 @@
       .trim();
   }
 
-  function ratingOf(rating) {
-    return ({ s: 'safe', q: 'r18', e: 'r18' })[rating] || 'unknown';
+  function safeImageUrl(value) {
+    if (typeof value !== 'string' || !value.trim()) return '';
+    const u = Jmlis.url.parse(value.trim());
+    if (!u) return '';
+    if (u.protocol !== 'https:') return '';
+    if (u.username || u.password) return '';
+    if (u.port && u.port !== '443') return '';
+    const host = String(u.hostname || '').toLowerCase();
+    if (!host) return '';
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return '';
+    if (host.indexOf(':') >= 0 || /^\[.*\]$/.test(host)) return '';
+    return u.href;
   }
 
   const ratingValues = [
@@ -30,11 +40,19 @@
     { value: 'explicit', label: 'Explicit' },
   ];
 
+  const sortValues = [
+    { value: '', label: '默认' },
+    { value: 'score', label: '评分' },
+    { value: 'date', label: '最新' },
+    { value: 'vote', label: '投票' },
+    { value: 'random', label: '随机' },
+  ];
+
   Jmlis.register({
     apiVersion: 1,
     key: 'yandere',
     name: 'yande.re',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'illustration',
@@ -45,6 +63,7 @@
     domains: ['yande.re'],
     network: { mode: 'native', vpnHint: true },
     imageHeaders: { Referer: BASE + '/' },
+    linkPatterns: ['yande\\.re/post/show/(\\d+)'],
     idPattern: '^\\d{1,12}$',
     defaultFeed: 'popular',
     layout: 'masonry',
@@ -67,23 +86,26 @@
             options: [
               { value: 'score', label: '评分' },
               { value: 'date', label: '最新' },
+              { value: 'vote', label: '投票' },
+              { value: 'random', label: '随机' },
             ],
           },
+        ],
+      },
+      {
+        key: 'latest',
+        label: '最新',
+        layout: 'masonry',
+        pagination: 'infinite',
+        detailLayout: 'gallery',
+        options: [
+          { key: 'rating', label: '站点分级', default: 'safe', options: ratingValues },
         ],
       },
     ],
     searchFilters: [
       { key: 'rating', label: '站点分级', default: '', options: ratingValues },
-      {
-        key: 'sort',
-        label: '排序',
-        default: '',
-        options: [
-          { value: '', label: '默认' },
-          { value: 'score', label: '评分' },
-          { value: 'date', label: '最新' },
-        ],
-      },
+      { key: 'sort', label: '排序', default: '', options: sortValues },
     ],
 
     async api(params) {
@@ -108,11 +130,17 @@
 
     item(p) {
       const id = validId(p && p.id);
-      const cover = String((p && (p.preview_url || p.sample_url)) || '');
-      const original = String((p && (p.file_url || p.jpeg_url)) || '');
+      const cover = safeImageUrl(p && (p.preview_url || p.sample_url));
+      const original = safeImageUrl(p && (p.file_url || p.jpeg_url));
       if (!cover || !original) return null;
       const tags = String(p.tags || '').split(/\s+/).filter(Boolean);
-      const rating = ratingOf(p.rating);
+      const authorName = String(p.author || '').trim();
+      const authorSearch = authorName ? { keyword: 'user:' + authorName } : undefined;
+      const scoreVal = Number(p.score);
+      const hasScore = Number.isFinite(scoreVal);
+      const uploaded = typeof p.created_at === 'number' && p.created_at > 0
+        ? new Date(p.created_at * 1000).toISOString()
+        : String(p.created_at || '');
       return {
         id,
         title: tags.slice(0, 8).join(' ') || ('yande.re #' + id),
@@ -120,22 +148,26 @@
         coverAspect: Number(p.preview_width) && Number(p.preview_height)
           ? Number(p.preview_width) / Number(p.preview_height)
           : 1,
-        contentRating: rating,
-        coverRating: rating,
         url: BASE + '/post/show/' + id,
+        authors: authorName ? [authorName] : [],
+        author: authorName ? { name: authorName, search: authorSearch } : undefined,
+        authorSearch,
+        uploaded: uploaded || undefined,
+        likes: hasScore ? String(scoreVal) : '0',
+        stats: hasScore ? { likes: scoreVal } : undefined,
         pages: 1,
-        description: 'rating:' + String(p.rating || 'unknown') + (Number.isFinite(Number(p.score)) ? '\nscore:' + p.score : ''),
+        description: 'rating:' + String(p.rating || 'unknown') + (hasScore ? '\nscore:' + scoreVal : ''),
         tags: tags.length
           ? [{ namespace: 'general', label: '标签', tags: tags.map((name) => ({ name: name.replace(/_/g, ' '), keyword: name })) }]
           : [],
       };
     },
 
-    async listing(req = {}, isFeed = false) {
+    async listing(req = {}, isFeed = false, forcedSort = '') {
       const options = isFeed ? (req.options || {}) : (req.filters || {});
       const rating = String(options.rating ?? (isFeed ? 'safe' : ''));
-      const sort = String(options.sort ?? (isFeed ? 'score' : ''));
-      if (!['', 'safe', 'questionable', 'explicit'].includes(rating) || !['', 'score', 'date'].includes(sort)) {
+      const sort = String(forcedSort || (options.sort ?? (isFeed ? 'score' : '')));
+      if (!['', 'safe', 'questionable', 'explicit'].includes(rating) || !['', 'score', 'date', 'vote', 'random'].includes(sort)) {
         throw Jmlis.error('CONFIG', '筛选参数无效');
       }
       const text = String(isFeed ? '' : (req.keyword || '')).trim();
@@ -144,7 +176,10 @@
       if (rating) words = words.filter((w) => !/^-?rating:/i.test(w));
       if (sort) words = words.filter((w) => !/^-?order:/i.test(w));
       if (rating) words.push('rating:' + rating);
-      if (sort) words.push('order:' + (sort === 'date' ? 'id' : 'score'));
+      if (sort) {
+        const orderMap = { date: 'id', score: 'score', vote: 'vote', random: 'random' };
+        words.push('order:' + orderMap[sort]);
+      }
       const score = req.common && req.common.score;
       if (score && (score.min !== undefined || score.max !== undefined)) {
         words = words.filter((word) => !/^-?score:/i.test(word));
@@ -174,8 +209,9 @@
     },
 
     async feed(key, req = {}) {
-      if (key !== 'popular') throw Jmlis.error('CONFIG', '未知热门列表');
-      return this.listing(req, true);
+      if (key === 'popular') return this.listing(req, true);
+      if (key === 'latest') return this.listing(req, true, 'date');
+      throw Jmlis.error('CONFIG', '未知热门列表');
     },
 
     async search(req = {}) {
@@ -199,23 +235,34 @@
         }));
     },
 
+    _ensureCache() {
+      if (!this._postCache) this._postCache = Jmlis.utils.lruMap(20);
+      return this._postCache;
+    },
+
     async post(value) {
       const id = String(Number(validId(value)));
+      const cache = this._ensureCache();
+      const cached = cache.get(id);
+      if (cached && Date.now() - cached.at < 60 * 1000) {
+        return cached.post;
+      }
       const rows = await this.api({ tags: 'id:' + id, limit: 1 });
       const post = rows.find((row) => String(row && row.id) === id);
       if (!post) throw Jmlis.error('NOT_FOUND', '图片不存在');
+      cache.set(id, { at: Date.now(), post });
       return post;
     },
 
     async detail(value) {
       const item = this.item(await this.post(value));
       if (!item) throw Jmlis.error('NOT_FOUND', '图片不存在');
-      return { ...item, chapters: [{ id: '_', title: '原图', count: 1 }] };
+      return { ...item, singleChapterId: '_', chapters: [{ id: '_', title: '原图', mediaType: 'comic' }] };
     },
 
     async chapter(value) {
       const post = await this.post(value);
-      const url = post.file_url || post.jpeg_url;
+      const url = safeImageUrl(post.file_url || post.jpeg_url);
       if (!url) throw Jmlis.error('NOT_FOUND', '图片不存在');
       return {
         pages: [

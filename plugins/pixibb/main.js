@@ -9,18 +9,20 @@
     color: '#02B6E8',
     language: 'en',
     description: 'Cosplay 与写真图集，支持推荐、分类与搜索',
-    categories: [10, 112],
-    excludeCategories: [74, 209],
+    categories: [],
+    excludeCategories: [],
     excludeTags: [3472, 3821],
     aiCategories: [24, 119],
     aiTags: [3535, 3881],
     popular: '/home/',
     popularSelector: '.featured__post-single .post-title a[href]',
-    titleNoise: '\\s*\\(\\d+ photos?(?: \\+ \\d+ videos?)?\\)|\\s*\\bSexy (?:Cosplay|Girls?)\\s*$',
+    titleNoise: '\\s*\\bSexy (?:Cosplay|Girls?)\\s*$',
   };
 
   const CONTENT_ORIGIN = 'https://sexy.pixibb.com';
   const COSPLAY_ORIGIN = 'https://cosplay.pixibb.com';
+  const HUB_ORIGIN = 'https://hub.pixibb.com';
+  const MAX_SUB_PAGES = 200;
   const POST_CACHE_TTL = 5 * 60 * 1000;
   const POST_CACHE_MAX = 40;
   const TAG_CACHE_MAX = 512;
@@ -179,16 +181,16 @@
 
   function isBlockAI(ctx) {
     const val = ctx && ctx.settings ? ctx.settings.blockAI : undefined;
-    if (val === undefined || val === null || val === '') return true;
-    if (val === false || val === 'off' || val === 'false' || val === '0') return false;
-    return true;
+    if (val === undefined || val === null || val === '') return false;
+    if (val === true || val === 'on' || val === 'true' || val === '1') return true;
+    return false;
   }
 
   function excludes(ctx) {
     const block = isBlockAI(ctx);
     return {
-      categories: [...SITE.excludeCategories, ...(block ? SITE.aiCategories : [])],
-      tags: [...SITE.excludeTags, ...(block ? SITE.aiTags : [])],
+      categories: block ? [...SITE.excludeCategories, ...SITE.aiCategories] : [...SITE.excludeCategories],
+      tags: block ? [...SITE.excludeTags, ...SITE.aiTags] : [...SITE.excludeTags],
     };
   }
 
@@ -199,7 +201,6 @@
     const blocked = excludes(ctx);
     if (categories.some((c) => blocked.categories.includes(c))) return false;
     if (tags.some((t) => blocked.tags.includes(t))) return false;
-    if (SITE.categories.length && !SITE.categories.some((c) => categories.includes(c))) return false;
     if (filters.category && !categories.includes(Number(filters.category))) return false;
     if (filters.tag && !tags.includes(Number(filters.tag))) return false;
     return true;
@@ -211,7 +212,7 @@
     const out = [];
     const seen = new Set();
     for (const img of doc.select('img')) {
-      const url = decodeEntities(img.attr('data-src') || img.attr('src') || '').trim();
+      const url = decodeEntities(img.attr('data-src') || img.attr('data-lazy-src') || img.attr('src') || '').trim();
       const parsed = isPublicHttpsUrl(url);
       if (!parsed || !/\.(?:jpe?g|png|webp|gif)$/i.test(parsed.pathname)) continue;
       const width = Number(img.attr('width')) || 0;
@@ -226,20 +227,80 @@
     return out;
   }
 
-  async function buildItem(post, prePages) {
+  function videoFormatOf(url, typeAttr) {
+    const lowerUrl = String(url || '').toLowerCase();
+    const lowerType = String(typeAttr || '').toLowerCase();
+    if (/\.m3u8(?:$|\?)/.test(lowerUrl) || lowerType.includes('mpegurl')) return 'hls';
+    if (/\.webm(?:$|\?)/.test(lowerUrl) || lowerType.includes('webm')) return 'webm';
+    if (/\.m4v(?:$|\?)/.test(lowerUrl)) return 'mp4';
+    if (/\.mov(?:$|\?)/.test(lowerUrl)) return 'mp4';
+    return 'mp4';
+  }
+
+  async function extractVideos(post) {
+    const html = (post && post.content && post.content.rendered) || '';
+    if (!/<(?:video|source)\b/i.test(html)) return [];
+    const doc = await Jmlis.html.parse(html);
+    const out = [];
+    const seen = new Set();
+    const base = (post && post.link) || SITE.home;
+
+    const pushSource = (rawUrl, typeAttr, el, posterUrl) => {
+      const url = decodeEntities(rawUrl || '').trim();
+      const parsed = isPublicHttpsUrl(url, base);
+      if (!parsed) return;
+      const isVideoUrl = /\.(?:mp4|m3u8|webm|mov|m4v)(?:$|\?)/i.test(parsed.pathname);
+      const isVideoMime = /^video\//i.test(String(typeAttr || '').trim());
+      if (!isVideoUrl && !isVideoMime) return;
+      if (seen.has(parsed.href)) return;
+      seen.add(parsed.href);
+      const qualityRaw = (el && (el.attr('data-quality') || el.attr('size') || el.attr('res') || el.attr('label') || el.attr('title'))) || '';
+      const quality = Jmlis.utils.collapseWhitespace(String(qualityRaw || '')) || 'default';
+      const src = {
+        quality: String(quality),
+        label: String(quality),
+        url: parsed.href,
+        format: videoFormatOf(parsed.href, typeAttr),
+        headers: { Referer: SITE.home + '/' },
+      };
+      out.push({ source: src, poster: posterUrl && imageAllowed(posterUrl) ? posterUrl : '' });
+    };
+
+    for (const video of doc.select('video')) {
+      const poster = decodeEntities(video.attr('poster') || '').trim();
+      const directSrc = video.attr('data-src') || video.attr('src') || '';
+      if (directSrc) pushSource(directSrc, video.attr('type') || '', video, poster);
+      for (const source of video.select('source')) {
+        pushSource(source.attr('data-src') || source.attr('src') || '', source.attr('type') || '', source, poster);
+      }
+    }
+    for (const source of doc.select('source')) {
+      const typeAttr = source.attr('type') || '';
+      const rawUrl = source.attr('data-src') || source.attr('src') || '';
+      if (/^video\//i.test(typeAttr) || /\.(?:mp4|m3u8|webm|mov|m4v)(?:$|\?)/i.test(rawUrl)) {
+        pushSource(rawUrl, typeAttr, source, '');
+      }
+    }
+    return out;
+  }
+
+  async function buildItem(post, prePages, preVideos) {
     const pages = prePages || await extractImages(post);
+    const videos = preVideos || await extractVideos(post);
     const heading = cleanTitle(post);
-    if (!pages.length || !heading) return null;
+    if ((!pages.length && !videos.length) || !heading) return null;
     const media = ((post && post._embedded && post._embedded['wp:featuredmedia']) || [])[0];
     const mediaUrl = media && media.source_url;
     const useMedia = imageAllowed(mediaUrl);
-    const cover = useMedia ? mediaUrl : (pages[0] ? pages[0].url : '');
+    const posterUrl = videos[0] && videos[0].poster ? videos[0].poster : '';
+    const cover = useMedia ? mediaUrl : (pages[0] ? pages[0].url : posterUrl);
     const size = useMedia ? (media.media_details || {}) : (pages[0] || {});
     const category = terms(post, 'category').map((t) => stripHtml(t.name)).filter(Boolean).join(' · ');
     const out = {
       id: String(post.workID),
       title: heading,
       cover,
+      mediaType: !pages.length && videos.length ? 'video' : 'comic',
       pages: pages.length,
       uploaded: post.date || '',
       category,
@@ -265,7 +326,7 @@
     if (!href) return '';
     const link = isPublicHttpsUrl(href, base);
     if (!link) return '';
-    if (link.origin !== CONTENT_ORIGIN && link.origin !== COSPLAY_ORIGIN) return '';
+    if (link.origin !== CONTENT_ORIGIN && link.origin !== COSPLAY_ORIGIN && link.origin !== HUB_ORIGIN) return '';
     const match = /^\/([^/]+)\/?$/.exec(link.pathname);
     if (!match) return '';
     try {
@@ -400,30 +461,49 @@
       if (seen.has(clean)) continue;
       if (!u.pathname.startsWith(basePath)) continue;
       const rest = u.pathname.slice(basePath.length);
-      if (!/^[1-9]\d{0,2}\/?$/.test(rest)) continue;
+      const pm = /^([1-9]\d{0,2})\/?$/.exec(rest);
+      if (!pm) continue;
+      const pageNum = Number(pm[1]);
+      if (!Number.isSafeInteger(pageNum) || pageNum < 2) continue;
       seen.add(clean);
-      out.push(clean);
-      if (out.length >= 30) break;
+      out.push({ url: clean, pageNum });
+      if (out.length >= MAX_SUB_PAGES) break;
     }
     return out;
   }
 
+  function decodeSlugKey(raw) {
+    const s = String(raw == null ? '' : raw).trim();
+    const slash = s.indexOf('/');
+    if (slash < 0) {
+      try { return decodeURIComponent(s); } catch (_) { return s; }
+    }
+    const host = s.slice(0, slash).toLowerCase();
+    const rest = s.slice(slash + 1);
+    try { return host + '/' + decodeURIComponent(rest); } catch (_) { return host + '/' + rest; }
+  }
+
   async function loadPost(ctx, value, opts = {}) {
     const fullPages = Boolean(opts && opts.fullPages);
+    const tried = (opts && opts._tried) || new Set();
     const workKey = String(value == null ? '' : value).trim();
-    const qualified = /^(sexy|cosplay)\.pixibb\.com\/([^/]+)$/.exec(workKey);
+    const qualified = /^(sexy|cosplay|hub)\.pixibb\.com\/([^/]+)$/.exec(workKey);
     const cosplayID = /^cosplay-([1-9]\d{0,14})$/.exec(workKey);
-    const origin = (qualified && qualified[1] === 'cosplay') || cosplayID ? COSPLAY_ORIGIN : CONTENT_ORIGIN;
-    const id = idValue((qualified && qualified[2]) || (cosplayID && cosplayID[1]) || workKey);
+    const hubID = /^hub-([1-9]\d{0,14})$/.exec(workKey);
+    const origin = (qualified && qualified[1] === 'cosplay') || cosplayID
+      ? COSPLAY_ORIGIN
+      : ((qualified && qualified[1] === 'hub') || hubID ? HUB_ORIGIN : CONTENT_ORIGIN);
+    const id = idValue((qualified && qualified[2]) || (cosplayID && cosplayID[1]) || (hubID && hubID[1]) || workKey);
     const numeric = !qualified && /^[1-9]\d{0,14}$/.test(id);
     const originHost = Jmlis.url.parse(origin).hostname;
+    const normalizedSlug = decodeSlugKey(originHost + '/' + id);
 
     let cached = null;
     if (numeric) {
       cached = postCache.get(workKey);
     } else {
       for (const entry of postCache.values()) {
-        if (entry.post.workSlug === originHost + '/' + id) {
+        if (decodeSlugKey(entry.post.workSlug) === normalizedSlug) {
           cached = entry;
           break;
         }
@@ -433,13 +513,22 @@
       return cached.post;
     }
 
+    tried.add(origin);
     const reqPath = numeric ? '/?p=' + id : '/' + encodeURIComponent(id) + '/';
     let result;
     try {
       result = await fetchDoc(ctx, origin + reqPath);
     } catch (error) {
       if (error && error.code === 'NOT_FOUND' && !qualified && !numeric) {
-        return loadPost(ctx, 'cosplay.pixibb.com/' + id, opts);
+        const fallbacks = [
+          { origin: COSPLAY_ORIGIN, host: 'cosplay.pixibb.com' },
+          { origin: HUB_ORIGIN, host: 'hub.pixibb.com' },
+        ];
+        for (const fb of fallbacks) {
+          if (!tried.has(fb.origin)) {
+            return loadPost(ctx, fb.host + '/' + id, { ...opts, _tried: tried });
+          }
+        }
       }
       throw error;
     }
@@ -464,24 +553,47 @@
 
     let combinedHtml = content.innerHtml();
     let allPagesLoaded = false;
-    const extraUrls = collectSubPageUrls(doc, canonicalUrl);
+    const initialSubPages = collectSubPageUrls(doc, canonicalUrl);
     if (fullPages) {
-      if (extraUrls.length) {
-        const extraHtmls = await Jmlis.utils.mapLimit(extraUrls, 3, async (pageUrl) => {
-          try {
-            const sub = await fetchDoc(ctx, pageUrl);
-            const subArt = sub.doc.selectFirst('article[id^="post-"]') || sub.doc;
-            const subContent = subArt.selectFirst('.entry-content');
-            return subContent ? subContent.innerHtml() : '';
-          } catch (err) {
-            if (err && err.code === 'NOT_FOUND') return '';
-            throw err;
-          }
-        });
-        combinedHtml = [combinedHtml, ...extraHtmls.filter(Boolean)].join('\n');
+      if (initialSubPages.length) {
+        const visited = new Set([canonicalUrl.href.split('#')[0]]);
+        const queue = new Map();
+        for (const sp of initialSubPages) {
+          if (!visited.has(sp.url)) queue.set(sp.pageNum, sp.url);
+        }
+        const extraByPage = new Map();
+        while (queue.size && visited.size <= MAX_SUB_PAGES) {
+          const sortedNums = [...queue.keys()].sort((a, b) => a - b);
+          const batchNums = sortedNums.slice(0, 3);
+          const batch = batchNums.map((num) => {
+            const pageUrl = queue.get(num);
+            queue.delete(num);
+            visited.add(pageUrl);
+            return { pageNum: num, url: pageUrl };
+          });
+          await Promise.all(batch.map(async ({ pageNum, url: pageUrl }) => {
+            try {
+              const sub = await fetchDoc(ctx, pageUrl);
+              const subArt = sub.doc.selectFirst('article[id^="post-"]') || sub.doc;
+              const subContent = subArt.selectFirst('.entry-content');
+              if (subContent) extraByPage.set(pageNum, subContent.innerHtml());
+              for (const nextSp of collectSubPageUrls(sub.doc, canonicalUrl)) {
+                if (!visited.has(nextSp.url) && !queue.has(nextSp.pageNum) && visited.size + queue.size < MAX_SUB_PAGES) {
+                  queue.set(nextSp.pageNum, nextSp.url);
+                }
+              }
+            } catch (err) {
+              if (err && err.code === 'NOT_FOUND') return;
+              throw err;
+            }
+          }));
+        }
+        const orderedNums = [...extraByPage.keys()].sort((a, b) => a - b);
+        const extraHtmls = orderedNums.map((n) => extraByPage.get(n)).filter(Boolean);
+        combinedHtml = [combinedHtml, ...extraHtmls].join('\n');
       }
       allPagesLoaded = true;
-    } else if (!extraUrls.length) {
+    } else if (!initialSubPages.length) {
       allPagesLoaded = true;
     }
 
@@ -499,7 +611,7 @@
       ? { width, height }
       : undefined;
 
-    const workID = (origin === COSPLAY_ORIGIN ? 'cosplay-' : '') + postID[1];
+    const workID = (origin === COSPLAY_ORIGIN ? 'cosplay-' : (origin === HUB_ORIGIN ? 'hub-' : '')) + postID[1];
     const post = {
       ...taxonomy,
       id: Number(postID[1]),
@@ -531,11 +643,12 @@
       throw Jmlis.error('BLOCKED', '此图集已被站点的筛选规则屏蔽');
     }
     const pages = await extractImages(post);
-    const entry = await buildItem(post, pages);
+    const videos = await extractVideos(post);
+    const entry = await buildItem(post, pages, videos);
     if (!entry) {
       throw Jmlis.error('NOT_FOUND', '此图集没有可用图片');
     }
-    return { post, pages, entry };
+    return { post, pages, videos, entry };
   }
 
   function cardSlugs(doc, url) {
@@ -604,9 +717,10 @@
     apiVersion: 1,
     key: SITE.key,
     name: SITE.name,
-    version: '1.1.0',
-    minAppVersion: '3.0.0',
-    type: 'comic',
+    version: '1.1.1',
+    minAppVersion: '3.1.1',
+    type: 'mixed',
+    mediaTypes: ['comic', 'video'],
     category: 'gallery',
     language: SITE.language,
     color: SITE.color,
@@ -616,10 +730,9 @@
     network: { mode: 'native', vpnHint: true },
     imageHeaders: { Referer: SITE.home + '/' },
     linkPatterns: [
-      '((?:sexy|cosplay)\\.pixibb\\.com/[^/?#]+)(?:/|[?#]|$)',
-      'hub\\.pixibb\\.com/([^/?#]+)(?:/|[?#]|$)',
+      '((?:sexy|cosplay|hub)\\.pixibb\\.com/[^/?#]+)(?:/|[?#]|$)',
     ],
-    idPattern: '^(?:cosplay-)?[1-9]\\d{0,14}$',
+    idPattern: '^(?:(?:cosplay|hub)-)?[1-9]\\d{0,14}$',
     defaultFeed: 'recommend',
     layout: 'masonry',
     pagination: 'infinite',
@@ -635,10 +748,10 @@
         key: 'blockAI',
         type: 'select',
         label: '屏蔽 AI 图片',
-        default: 'on',
+        default: 'off',
         options: [
-          { value: 'on', label: '开启' },
           { value: 'off', label: '关闭' },
+          { value: 'on', label: '开启' },
         ],
       },
     ],
@@ -648,9 +761,7 @@
       if (String((req && req.filter) || '') !== 'category') return [];
       return [
         { value: '', label: '全部' },
-        ...PIXI_CATEGORIES
-          .filter((term) => SITE.categories.includes(term.id))
-          .map((term) => ({ value: String(term.id), label: term.name })),
+        ...PIXI_CATEGORIES.map((term) => ({ value: String(term.id), label: term.name })),
       ];
     },
 
@@ -684,7 +795,7 @@
     },
 
     async detail(id) {
-      const { post, pages, entry } = await getPost(this, id);
+      const { post, pages, videos, entry } = await getPost(this, id);
       const groups = ['category', 'post_tag'].map((taxonomy) => {
         const isCat = taxonomy === 'category';
         const tags = terms(post, taxonomy).map((term) => {
@@ -703,12 +814,22 @@
         };
       }).filter((g) => g.tags.length > 0);
 
+      let chapters = null;
+      if (videos.length > 0) {
+        chapters = [];
+        if (pages.length > 0) {
+          chapters.push({ id: 'images', title: '图集 (' + pages.length + 'P)', mediaType: 'comic' });
+        }
+        videos.forEach((_, idx) => {
+          chapters.push({ id: 'video-' + idx, title: '视频 ' + (idx + 1), mediaType: 'video' });
+        });
+      }
+
       return {
         ...entry,
         url: hostAllowed(post.link) ? post.link : SITE.home,
-        chapters: null,
+        chapters,
         authors: [],
-        thumbnails: pages.map((p) => p.url),
         description: stripHtml(post.excerpt && post.excerpt.rendered),
         tags: groups,
       };
@@ -719,11 +840,28 @@
       return { pages };
     },
 
+    async videos(id, episodeId) {
+      const { videos } = await getPost(this, id);
+      if (!videos.length) return [];
+      const eid = String(episodeId == null ? '' : episodeId).trim();
+      const match = /^video-(\d+)$/.exec(eid);
+      if (match) {
+        const idx = Number(match[1]);
+        if (idx >= 0 && idx < videos.length) {
+          return [{ ...videos[idx].source, quality: String(videos[idx].source.quality || 'default') }];
+        }
+      }
+      return videos.map((v) => ({ ...v.source, quality: String(v.source.quality || 'default') }));
+    },
+
     async comments(value, req = {}) {
-      const { post } = await getPost(this, value);
+      const post = await loadPost(this, value, { fullPages: false });
       const page = pageNumber(req && req.page);
       const targetParent = req && req.parentId ? String(req.parentId).trim() : '';
       const permalink = Jmlis.url.parse(post.link);
+      if (!permalink) {
+        throw Jmlis.error('PARSE', '评论链接无效');
+      }
       if (page > 1) {
         permalink.pathname = permalink.pathname.replace(/\/?$/, '/') + 'comment-page-' + page + '/';
       }
@@ -772,7 +910,6 @@
 
         items.push({
           id,
-          parentId: parentId || undefined,
           author: { name: authorName },
           body,
           date: timeEl ? (timeEl.attr('datetime') || '') : '',

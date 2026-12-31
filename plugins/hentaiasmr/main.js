@@ -24,9 +24,12 @@
     { value: 'longest', label: '时长最长' },
     { value: 'random', label: '随机' },
   ];
+  const MEDIA_EXTS = ['mp3', 'm4a', 'wav', 'flac', 'ogg', 'aac', 'mp4', 'm3u8'];
+  const SUB_EXTS = ['vtt', 'srt', 'lrc'];
   const FILTER_DEFS = [
     { key: 'category', label: '分类', default: 'all', options: CATEGORY_OPTIONS },
     { key: 'sort', label: '排序', default: 'latest', options: SORT_OPTIONS },
+    { key: 'tag', label: '标签', default: '', dynamic: true, options: [] },
   ];
 
   function validId(value) {
@@ -48,7 +51,7 @@
 
   function safeMedia(raw, extensions) {
     const u = Jmlis.url.parse(String(raw || ''), BASE);
-    if (!u || u.protocol !== 'https:' || u.username || u.password || u.port || u.hash) {
+    if (!u || u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443') || u.hash) {
       throw Jmlis.error('PARSE', '媒体数据无效');
     }
     const parts = String(u.pathname || '').split('.');
@@ -63,16 +66,41 @@
     };
   }
 
+  function safeMediaOrNull(raw) {
+    const u = Jmlis.url.parse(String(raw || ''), BASE);
+    if (!u || u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443') || u.hash) {
+      return null;
+    }
+    const parts = String(u.pathname || '').split('.');
+    const extension = parts.length > 1 ? parts.pop().toLowerCase() : '';
+    if (!extension) return null;
+    return {
+      url: u.href,
+      extension,
+      identity: `${u.hostname}${u.pathname}`,
+    };
+  }
+
   function safeCover(raw) {
     const u = Jmlis.url.parse(String(raw || '').trim(), BASE);
-    if (!u || u.protocol !== 'https:' || u.username || u.password || u.port || u.hash) {
+    if (!u || u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443') || u.hash) {
       return '';
     }
     const host = String(u.hostname || '').toLowerCase();
-    if (host === 'hentaiasmr.moe' || host.endsWith('.hentaiasmr.moe') || host === 'blogger.googleusercontent.com') {
-      return u.href;
+    if (
+      !host ||
+      !host.includes('.') ||
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host.endsWith('.home.arpa') ||
+      /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) ||
+      host.includes(':')
+    ) {
+      return '';
     }
-    return '';
+    return u.href;
   }
 
   async function fetchHtml(ctx, path, params) {
@@ -181,17 +209,42 @@
     }
 
     let language = '';
+    const authors = [];
+    const authorSeen = new Set();
+    const tags = [];
+    const tagSeen = new Set();
     for (const a of doc.select('#video-about .tags-list a[href]')) {
       const u = Jmlis.url.parse(a.attr('href'), BASE);
+      const label = Jmlis.utils.collapseWhitespace(a.text());
       if (!u) continue;
       let p;
       try {
-        p = decodeURIComponent(u.pathname).toLowerCase();
+        p = decodeURIComponent(u.pathname);
       } catch (_) {
         continue;
       }
-      if (p === '/category/chinese' || p === '/category/chinese/') language = 'chineseSpoken';
-      if (p === '/category/中文字幕' || p === '/category/中文字幕/') language = 'chineseSubtitled';
+      const pLower = p.toLowerCase();
+      if (pLower === '/category/chinese' || pLower === '/category/chinese/') language = 'chineseSpoken';
+      if (pLower === '/category/中文字幕' || pLower === '/category/中文字幕/') language = 'chineseSubtitled';
+
+      if (!label) continue;
+      const tagMatch = /^\/tag\/([^/]+)\/?$/i.exec(p);
+      const catMatch = /^\/category\/([^/]+)\/?$/i.exec(p);
+      const isAuthorLink = /^\/(?:actor|cv|va|circle|maker|creator|voice|author)\//i.test(pLower);
+      if (isAuthorLink && !authorSeen.has(label.toLowerCase())) {
+        authorSeen.add(label.toLowerCase());
+        authors.push(label);
+      }
+      if (!tagSeen.has(label.toLowerCase())) {
+        tagSeen.add(label.toLowerCase());
+        if (tagMatch) {
+          tags.push({ name: label, filters: { tag: tagMatch[1] } });
+        } else if (catMatch) {
+          tags.push({ name: label, keyword: label });
+        } else {
+          tags.push({ name: label, keyword: label });
+        }
+      }
     }
 
     const coverMeta = doc.selectFirst('meta[property="og:image"]');
@@ -212,35 +265,72 @@
 
     const parsed = [];
     for (const block of blocks) {
-      const files = [];
+      const fileEntries = [];
       const fileRe = /\bfile\s*:\s*("(?:\\.|[^"\\])*")/g;
       let fm;
       while ((fm = fileRe.exec(block)) !== null) {
+        let rawFile;
         try {
-          files.push(JSON.parse(fm[1]));
+          rawFile = JSON.parse(fm[1]);
         } catch (_) {
-          throw Jmlis.error('PARSE', '媒体数据无效');
+          continue;
         }
+        const objStart = block.lastIndexOf('{', fm.index);
+        const objEnd = block.indexOf('}', fm.index);
+        const entrySlice = block.slice(
+          objStart >= 0 ? objStart : 0,
+          objEnd >= 0 ? objEnd + 1 : block.length,
+        );
+        const labelMatch = /\blabel\s*:\s*("(?:\\.|[^"\\])*")/.exec(entrySlice);
+        let entryLabel = '';
+        if (labelMatch) {
+          try {
+            entryLabel = String(JSON.parse(labelMatch[1]) || '').trim();
+          } catch (_) {}
+        }
+        fileEntries.push({ url: rawFile, label: entryLabel });
       }
-      if (!files.length) {
-        throw Jmlis.error('PARSE', '媒体数据无效');
-      }
-      if (pageTitle && blocks.length === 1 && files.length === 1 && files[0] === '') {
+      if (!fileEntries.length) {
         continue;
       }
-      const source = safeMedia(files[0], ['mp3', 'm4a', 'wav', 'flac', 'mp4', 'm3u8']);
-      const captions = files.slice(1).map((file) => safeMedia(file, ['vtt', 'srt', 'lrc']));
+      if (pageTitle && blocks.length === 1 && fileEntries.every((f) => !f.url)) {
+        continue;
+      }
+      const sources = [];
+      const captions = [];
+      const sourceSeen = new Set();
+      const captionSeen = new Set();
+      for (const entry of fileEntries) {
+        if (!entry.url) continue;
+        const media = safeMediaOrNull(entry.url);
+        if (!media) continue;
+        if (SUB_EXTS.includes(media.extension)) {
+          if (!captionSeen.has(media.identity)) {
+            captionSeen.add(media.identity);
+            captions.push(media);
+          }
+        } else if (MEDIA_EXTS.includes(media.extension)) {
+          if (!sourceSeen.has(media.identity)) {
+            sourceSeen.add(media.identity);
+            sources.push({ ...media, label: entry.label });
+          }
+        }
+      }
+      if (!sources.length) {
+        continue;
+      }
       const titleMatch = /\btitle\s*:\s*("(?:\\.|[^"\\])*")/.exec(block);
       let name = '';
       if (titleMatch) {
         try {
           name = JSON.parse(titleMatch[1]);
         } catch (_) {
-          throw Jmlis.error('PARSE', '媒体数据无效');
+          name = '';
         }
       }
       parsed.push({
-        source,
+        source: sources[0],
+        sources,
         captions,
         name: String(name || `Track ${parsed.length + 1}`),
       });
@@ -264,18 +354,19 @@
         id: `${id}/t/${trackHash}`,
         name: track.name,
         source: track.source,
+        sources: track.sources,
         subtitles,
       };
     });
 
-    return { id, title: pageTitle, cover, description, language, tracks };
+    return { id, title: pageTitle, cover, description, language, authors, tags, tracks };
   }
 
   Jmlis.register({
     apiVersion: 1,
     key: 'hentaiasmr',
     name: 'Hentai ASMR',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'asmr',
@@ -284,8 +375,7 @@
     description: '中文配音与汉化同人音声，支持多轨音频播放',
     homepage: BASE,
     domains: ['hentaiasmr.moe'],
-    network: { mode: 'native', origin: BASE, vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: BASE },
+    network: { mode: 'native', vpnHint: true },
     imageHeaders: { Referer: `${BASE}/` },
     defaultFeed: 'browse',
     layout: 'grid',
@@ -297,7 +387,7 @@
     ],
     searchFilters: FILTER_DEFS,
     linkPatterns: ['hentaiasmr\\.moe/([^/?#]{1,600})\\.html'],
-    idPattern: '^[Rr][Jj][0-9]{5,12}$',
+    idPattern: '^(?:[a-zA-Z0-9._~-]|%[0-9a-fA-F]{2}){1,600}$',
 
     async feed(key, req) {
       if (key !== 'browse') {
@@ -321,6 +411,30 @@
       const filter = req && req.filter;
       if (filter === 'category') return CATEGORY_OPTIONS;
       if (filter === 'sort') return SORT_OPTIONS;
+      if (filter === 'tag') {
+        const options = [{ value: '', label: '全部' }];
+        const seen = new Set(['']);
+        try {
+          const html = await fetchHtml(this, '/', {});
+          const doc = await Jmlis.html.parse(html);
+          for (const a of doc.select('a[href*="/tag/"]')) {
+            const u = Jmlis.url.parse(a.attr('href'), BASE);
+            if (!u || u.origin !== BASE) continue;
+            let p;
+            try {
+              p = decodeURIComponent(u.pathname);
+            } catch (_) {
+              continue;
+            }
+            const m = /^\/tag\/([^/]+)\/?$/i.exec(p);
+            const label = Jmlis.utils.collapseWhitespace(a.text());
+            if (!m || !label || m[1].length > 120 || seen.has(m[1])) continue;
+            seen.add(m[1]);
+            options.push({ value: m[1], label });
+          }
+        } catch (_) {}
+        return options;
+      }
       return [];
     },
 
@@ -340,8 +454,22 @@
         chapters: chapters.length > 0 ? chapters : null,
         singleChapterId: chapters.length === 1 ? chapters[0].id : null,
       };
+      if (work.language) {
+        out.language = work.language;
+      }
+      if (work.authors && work.authors.length) {
+        out.authors = work.authors;
+        out.authorSearch = { keyword: work.authors[0] };
+      }
+      const tags = Array.isArray(work.tags) ? work.tags.slice() : [];
       if (/^rj[0-9]{5,12}$/i.test(work.id)) {
-        out.tags = [work.id.toUpperCase()];
+        const rj = work.id.toUpperCase();
+        if (!tags.some((t) => (typeof t === 'string' ? t : t.name).toUpperCase() === rj)) {
+          tags.unshift({ name: rj, keyword: rj });
+        }
+      }
+      if (tags.length) {
+        out.tags = tags;
       }
       return out;
     },
@@ -358,15 +486,18 @@
       if (!track) {
         throw Jmlis.error('NOT_FOUND', '内容不存在或已被删除');
       }
-      return [
-        {
-          url: track.source.url,
-          format: track.source.extension === 'm3u8' ? 'hls' : track.source.extension,
-          label: '原画',
-          preferred: true,
+      const list = Array.isArray(track.sources) && track.sources.length ? track.sources : [track.source];
+      return list.map((src, idx) => {
+        const quality = String(src.label || (idx === 0 ? '原画' : src.extension.toUpperCase()));
+        return {
+          quality,
+          url: src.url,
+          format: src.extension === 'm3u8' ? 'hls' : src.extension,
+          label: quality,
+          preferred: idx === 0,
           headers: { Referer: `${BASE}/` },
-        },
-      ];
+        };
+      });
     },
   });
 })();

@@ -12,6 +12,23 @@
     bikini: '비키니',
     lingerie: '란제리',
   };
+  const TERM_OPTIONS = [
+    { value: '1year', label: '1年内' },
+    { value: 'all', label: '全部时间' },
+    { value: '1month', label: '1个月内' },
+    { value: '1week', label: '1周内' },
+    { value: '1day', label: '1天内' },
+  ];
+  const ORDER_OPTIONS = [
+    { value: 'view_cnt', label: '最多观看' },
+    { value: 'reg_date', label: '最新发布' },
+  ];
+  const VALID_TERMS = new Set(TERM_OPTIONS.map((x) => x.value));
+  const VALID_ORDERS = new Set(ORDER_OPTIONS.map((x) => x.value));
+  const LIST_FILTER_OPTIONS = [
+    { key: 'szTerm', label: '时间范围', default: '1year', options: TERM_OPTIONS },
+    { key: 'szOrder', label: '排序', default: 'view_cnt', options: ORDER_OPTIONS },
+  ];
   const SKIP_TAGS = new Set(['script', 'style', 'noscript', 'template', 'svg']);
   const BLOCK_TAGS = new Set(['p', 'div', 'section', 'article', 'li', 'blockquote', 'pre', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 
@@ -47,14 +64,41 @@
     return u ? u.href : '';
   }
 
-  function matchesFocus(row) {
-    if (!row || row.file_type !== FILE_TYPE || String(row.vod_category) !== '00130000') return false;
-    const tags = (Array.isArray(row.hash_tags) ? row.hash_tags : [])
-      .filter((x) => typeof x === 'string')
-      .map((x) => x.trim());
-    const has = (re) => tags.some((tag) => re.test(tag));
-    return has(/^(?:섹시댄스|섹시여캠|섹시남캠|비키니|란제리)$/) ||
-      (has(/^(?:여캠|남캠|신입여캠|신입남캠)$/) && has(/^섹시$/) && has(/^댄스$/));
+  function isFlagOn(v) {
+    if (v === undefined || v === null || v === false || v === 0) return false;
+    const s = String(v).trim().toLowerCase();
+    return Boolean(s && s !== '0' && s !== 'n' && s !== 'no' && s !== 'false');
+  }
+
+  function isRowLocked(row) {
+    if (!row) return false;
+    return Boolean(
+      Number(row.grade) >= 19 ||
+      row.adult_status === 'notLogin' ||
+      isFlagOn(row.ppv) ||
+      isFlagOn(row.ppv_yn) ||
+      isFlagOn(row.is_paid) ||
+      isFlagOn(row.is_ppv) ||
+      isFlagOn(row.sub_upload_type) ||
+      Number(row.fan_flag) > 0 ||
+      Number(row.subs_flag) > 0 ||
+      (row.auth && row.auth !== 'OPEN_ALL') ||
+      (row.is_public !== undefined && Number(row.is_public) !== 1)
+    );
+  }
+
+  function detectCoverAspect(row, verticalHint) {
+    const w = Number(row && (row.thumb_width || row.width));
+    const h = Number(row && (row.thumb_height || row.height));
+    if (Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0) {
+      const ratio = w / h;
+      if (ratio > 0.2 && ratio < 5.0) return ratio;
+    }
+    if (verticalHint) return 9 / 16;
+    if (row && String(row.thumb_type || row.orientation || '').toLowerCase() === 'vertical') {
+      return 9 / 16;
+    }
+    return 16 / 9;
   }
 
   function formatTags(values) {
@@ -166,36 +210,41 @@
   }
 
   function mapListItem(row) {
-    if (!matchesFocus(row)) return null;
+    if (!row) return null;
     const id = String(row.title_no || '');
     const title = Jmlis.utils.collapseWhitespace(row.title || '');
     if (!ID_RE.test(id) || !title) return null;
-    if (
-      Number(row.grade) >= 19 ||
-      row.ppv ||
-      row.ppv_yn === 'Y' ||
-      Number(row.fan_flag) > 0 ||
-      Number(row.subs_flag) > 0 ||
-      (row.auth && row.auth !== 'OPEN_ALL')
-    ) {
-      return null;
-    }
     const vertical = row.v_thumb || (row.use_vertical_thumbnail ? row.vertical_thumbnail_path : '');
     const cover = coverUrl(vertical || row.thumbnail_path || row.thumbnail);
     const duration = parseDuration(row);
     const views = Number(row.view_cnt);
+    const likesNum = Number(row.like_cnt || row.recommend_cnt || 0);
+    const authorName = row.user_nick ? String(row.user_nick).trim() : '';
     const item = {
       id,
       title,
       cover,
-      coverAspect: vertical ? 9 / 16 : 16 / 9,
+      coverAspect: detectCoverAspect(row, Boolean(vertical)),
       url: VOD + id,
-      mediaKind: 'video',
-      authors: row.user_nick ? [String(row.user_nick)] : [],
+      mediaType: 'video',
+      authors: authorName ? [authorName] : [],
       tags: formatTags(row.hash_tags),
       chapters: null,
     };
-    if (Number.isFinite(views) && views > 0) item.views = Math.floor(views);
+    if (isRowLocked(row)) item.locked = true;
+    if (authorName) {
+      item.author = { name: authorName, search: { keyword: authorName } };
+    }
+    const stats = {};
+    if (Number.isFinite(views) && views > 0) {
+      item.views = Math.floor(views);
+      stats.views = Math.floor(views);
+    }
+    if (Number.isFinite(likesNum) && likesNum > 0) {
+      item.likes = String(Math.floor(likesNum));
+      stats.likes = Math.floor(likesNum);
+    }
+    if (Object.keys(stats).length) item.stats = stats;
     if (row.reg_date) item.uploaded = String(row.reg_date);
     if (duration) item.duration = duration;
     return item;
@@ -205,6 +254,11 @@
     const page = Math.max(1, Math.floor(Number(req && req.page) || 1));
     const keyword = String((req && req.keyword) || '').trim();
     if (!keyword) return { items: [], page, hasNext: false };
+    const opts = (req && (req.options || req.filters)) || {};
+    const rawTerm = String(opts.szTerm || '1year').trim();
+    const rawOrder = String(opts.szOrder || 'view_cnt').trim();
+    const szTerm = VALID_TERMS.has(rawTerm) ? rawTerm : '1year';
+    const szOrder = VALID_ORDERS.has(rawOrder) ? rawOrder : 'view_cnt';
     const data = await requestJson(ctx, SEARCH_API, {
       params: {
         l: 'DF',
@@ -218,11 +272,11 @@
         isHashSearch: byTag ? 1 : 0,
         szKeyword: keyword,
         szFileType: FILE_TYPE,
-        szTerm: '1year',
+        szTerm,
         nPageNo: page,
         nListCnt: byTag ? 60 : 30,
         location: 'total_search',
-        szOrder: 'view_cnt',
+        szOrder,
       },
     });
     if (
@@ -237,7 +291,7 @@
     return { items, page, hasNext: data.HAS_MORE_LIST };
   }
 
-  async function fetchMetadata(ctx, value) {
+  async function fetchMetadata(ctx, value, allowLocked) {
     const id = validId(value);
     const response = await requestJson(
       ctx,
@@ -256,29 +310,28 @@
     }
     if (Number(data.code) < 0) throw Jmlis.error('UNSUPPORTED', '视频暂不可播放');
     if (String(data.title_no) !== id) throw Jmlis.error('NOT_FOUND', '视频不存在');
-    if (!matchesFocus(data)) throw Jmlis.error('UNSUPPORTED', '视频内容不符合本站点范围');
-    const isFlagOn = (v) => {
-      if (v === undefined || v === null || v === false || v === 0) return false;
-      const s = String(v).trim().toLowerCase();
-      return Boolean(s && s !== '0' && s !== 'n' && s !== 'no' && s !== 'false');
-    };
-    if (data.adult_status === 'notLogin' || isFlagOn(data.sub_upload_type) || isFlagOn(data.is_paid) || isFlagOn(data.is_ppv)) {
-      throw Jmlis.error('LOGIN_REQUIRED', '视频需要原站认证或订阅');
+    const locked = isRowLocked(data);
+    if (!allowLocked) {
+      if (locked) throw Jmlis.error('LOGIN_REQUIRED', '视频需要原站认证或订阅');
+      if (data.flag !== 'SUCCEED') throw Jmlis.error('UNSUPPORTED', '视频暂不可播放');
     }
-    if (data.flag !== 'SUCCEED' || Number(data.is_public) !== 1) {
-      throw Jmlis.error('UNSUPPORTED', '视频暂不可播放');
-    }
-    if (!data.title || !Array.isArray(data.files)) {
+    if (!data.title) {
       throw Jmlis.error('PARSE', '视频数据无效');
+    }
+    if (!Array.isArray(data.files)) {
+      if (!allowLocked) throw Jmlis.error('PARSE', '视频数据无效');
+      data.files = [];
     }
     return data;
   }
 
-  function extractParts(data) {
-    if (!data.files.length || data.files.some((file) => !file || file.hide !== 'N')) {
+  function extractParts(data, allowEmpty) {
+    const files = Array.isArray(data && data.files) ? data.files : [];
+    if (!files.length || files.some((file) => !file || file.hide !== 'N')) {
+      if (allowEmpty) return [];
       throw Jmlis.error('UNSUPPORTED', '视频暂不可播放');
     }
-    const parts = data.files
+    const parts = files
       .map((file) => {
         const idxNum = Number(file.idx);
         const rawId = file.file_info_key || (Number.isSafeInteger(idxNum) && idxNum > 0 ? idxNum : '');
@@ -296,9 +349,6 @@
     ) {
       throw Jmlis.error('PARSE', '视频数据无效');
     }
-    if (FILE_TYPE === 'CATCH' && parts.length !== 1) {
-      throw Jmlis.error('UNSUPPORTED', '视频暂不可播放');
-    }
     return parts;
   }
 
@@ -306,17 +356,21 @@
     apiVersion: 1,
     key: 'soop_shortvideo',
     name: 'SOOP 短视频',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'shortvideo',
     language: 'ko',
     color: '#0569FF',
-    description: '韩国性感舞蹈与比基尼短视频，按原站标签筛选，支持搜索、评论与 HLS 播放',
+    description: '韩国主播短视频，支持搜索、时间与排序筛选、评论、登录查看 19+/订阅内容与 HLS 播放',
     homepage: `${BASE}/`,
     domains: ['sooplive.co.kr', 'sooplive.com'],
-    network: { mode: 'native', origin: BASE, vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: BASE },
+    network: { mode: 'native', vpnHint: true },
+    account: {
+      type: 'cookies',
+      loginUrl: 'https://login.sooplive.com/',
+      cookieUrl: 'https://www.sooplive.com/',
+    },
     imageHeaders: { Referer: `${BASE}/` },
     idPattern: '^[1-9]\\d{0,11}$',
     linkPatterns: ['vod\\.sooplive\\.co\\.kr/player/([1-9]\\d{0,11})(?:[/?#]|$)'],
@@ -326,11 +380,12 @@
     detailLayout: 'standard',
     browseLayout: 'grid',
     feeds: [
-      { key: 'sexyDance', label: '性感舞蹈', layout: 'shortVideo', pagination: 'infinite' },
-      { key: 'bikini', label: '比基尼', layout: 'shortVideo', pagination: 'infinite' },
-      { key: 'lingerie', label: '内衣', layout: 'shortVideo', pagination: 'infinite' },
+      { key: 'sexyDance', label: '性感舞蹈', layout: 'shortVideo', pagination: 'infinite', options: LIST_FILTER_OPTIONS },
+      { key: 'bikini', label: '比基尼', layout: 'shortVideo', pagination: 'infinite', options: LIST_FILTER_OPTIONS },
+      { key: 'lingerie', label: '内衣', layout: 'shortVideo', pagination: 'infinite', options: LIST_FILTER_OPTIONS },
     ],
     searchHint: '搜索 SOOP 短视频关键词',
+    searchFilters: LIST_FILTER_OPTIONS,
 
     async feed(key, req = {}) {
       if (!Object.prototype.hasOwnProperty.call(FEED_QUERIES, key)) {
@@ -345,32 +400,63 @@
 
     async detail(value) {
       const id = validId(value);
-      const data = await fetchMetadata(this, id);
-      const parts = extractParts(data);
+      const data = await fetchMetadata(this, id, true);
+      const parts = extractParts(data, true);
       const duration = parseDuration(data);
       const views = Number(data.view_cnt);
+      const likesNum = Number(data.like_cnt || data.recommend_cnt || 0);
+      const commentsNum = Number(data.comment_cnt || 0);
+      const vertical = data.v_thumb || (data.use_vertical_thumbnail ? data.vertical_thumbnail_path : '');
+      const authorName = data.writer_nick ? String(data.writer_nick).trim() : '';
+      const authorAvatar = coverUrl(data.writer_profile_img || data.profile_img || '');
+      let description = '';
+      const rawDesc = data.memo || data.content || data.description || '';
+      if (rawDesc) {
+        const descDoc = await Jmlis.html.parse(String(rawDesc));
+        description = astToPlainText(descDoc.__raw);
+      }
       const out = {
         id,
         title: Jmlis.utils.collapseWhitespace(data.title),
-        cover: coverUrl(data.thumb),
-        coverAspect: 16 / 9,
+        cover: coverUrl(vertical || data.thumb || data.thumbnail_path),
+        coverAspect: detectCoverAspect(data, Boolean(vertical)),
         url: VOD + id,
-        mediaKind: 'video',
-        authors: data.writer_nick ? [String(data.writer_nick)] : [],
+        mediaType: 'video',
+        description,
+        authors: authorName ? [authorName] : [],
         tags: formatTags(data.hash_tags),
         chapters: parts.length > 1 ? parts.map((p) => ({ id: p.id, title: String(p.order) })) : null,
         singleChapterId: parts.length === 1 ? parts[0].id : undefined,
       };
+      if (isRowLocked(data)) out.locked = true;
+      if (authorName) {
+        out.authorSearch = { keyword: authorName };
+        out.author = {
+          name: authorName,
+          search: { keyword: authorName },
+        };
+        if (authorAvatar) out.author.avatar = authorAvatar;
+      }
+      const stats = {};
+      if (Number.isFinite(views) && views > 0) {
+        out.views = Math.floor(views);
+        stats.views = Math.floor(views);
+      }
+      if (Number.isFinite(likesNum) && likesNum > 0) {
+        out.likes = String(Math.floor(likesNum));
+        stats.likes = Math.floor(likesNum);
+      }
+      if (Number.isFinite(commentsNum) && commentsNum > 0) stats.comments = Math.floor(commentsNum);
+      if (Object.keys(stats).length) out.stats = stats;
       if (duration) out.duration = duration;
-      if (Number.isFinite(views) && views > 0) out.views = Math.floor(views);
       if (data.write_tm) out.uploaded = String(data.write_tm);
       return out;
     },
 
     async videos(value, episodeId = '_') {
       const id = validId(value);
-      const data = await fetchMetadata(this, id);
-      const parts = extractParts(data);
+      const data = await fetchMetadata(this, id, false);
+      const parts = extractParts(data, false);
       const part = episodeId === '_' && parts.length === 1
         ? parts[0]
         : parts.find((x) => x.id === episodeId);
@@ -383,11 +469,32 @@
         {
           url: u.href,
           format: 'hls',
+          quality: '0',
           label: '原画',
           preferred: true,
           headers: { Referer: VOD + id },
         },
       ];
+    },
+
+    async checkAccount() {
+      const urls = ['https://www.sooplive.com/', 'https://vod.sooplive.co.kr/'];
+      for (const u of urls) {
+        try {
+          const cookie = String((await this.cookies.get(u)) || '');
+          if (/(?:^|;\s*)(?:AuthTicket|PdboxTicket)=[^;\s]+/.test(cookie)) {
+            return { loggedIn: true };
+          }
+        } catch (_) {}
+      }
+      return { loggedIn: false };
+    },
+
+    async logout() {
+      try {
+        await this.cookies.clear();
+      } catch (_) {}
+      return { ok: true };
     },
 
     async comments(value, req = {}) {

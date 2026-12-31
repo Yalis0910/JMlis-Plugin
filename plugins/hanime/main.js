@@ -49,20 +49,75 @@
       .filter(Boolean);
   }
 
+  const SORT_OPTIONS = [
+    { value: 'views', label: '最多观看' },
+    { value: 'newest', label: '最新上传' },
+    { value: 'likes', label: '最多点赞' },
+    { value: 'released', label: '最新发行' },
+  ];
+
+  function formatDuration(raw) {
+    const s = String(raw == null ? '' : raw).trim();
+    if (!s) return '';
+    if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(s)) return s;
+    let total = 0;
+    const iso = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/i.exec(s);
+    if (iso && (iso[1] || iso[2] || iso[3] || iso[4])) {
+      total =
+        (Number(iso[1]) || 0) * 86400 +
+        (Number(iso[2]) || 0) * 3600 +
+        (Number(iso[3]) || 0) * 60 +
+        Math.floor(Number(iso[4]) || 0);
+    } else if (/^\d+(?:\.\d+)?$/.test(s)) {
+      total = Math.floor(Number(s));
+    } else {
+      return '';
+    }
+    if (!Number.isFinite(total) || total <= 0) return '';
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const sec = total % 60;
+    const mm = h > 0 ? String(m).padStart(2, '0') : String(m);
+    const ss = String(sec).padStart(2, '0');
+    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+
   function toItem(row) {
     if (!row || !row.name) return null;
     try {
       const id = validId(row.slug);
       const cover = safeHttpsHref(row.cover_url, BASE);
-      return {
+      const brand = row.brand ? String(row.brand).trim() : '';
+      const views = Number.isFinite(Number(row.views)) && Number(row.views) >= 0
+        ? Math.floor(Number(row.views))
+        : undefined;
+      const likesNum = Number.isFinite(Number(row.likes)) && Number(row.likes) >= 0
+        ? Math.floor(Number(row.likes))
+        : undefined;
+      const ts = Number(row.released_at_unix || row.created_at_unix);
+      const publishedAt = Number.isFinite(ts) && ts > 0 && ts < 8640000000000
+        ? new Date(ts * 1000).toISOString()
+        : '';
+      const tags = extractTags(row);
+      const item = {
         id,
         title: String(row.name),
         cover,
         coverAspect: 16 / 9,
-        url: `${BASE}/videos/hentai/${id}`,
-        uploader: row.brand ? String(row.brand) : '',
-        mediaKind: 'video',
+        mediaType: 'video',
       };
+      if (brand) {
+        item.authors = [brand];
+        item.author = {
+          name: brand,
+          search: { keyword: '', filters: { brand } },
+        };
+      }
+      if (views !== undefined) item.views = views;
+      if (likesNum !== undefined) item.likes = String(likesNum);
+      if (publishedAt) item.publishedAt = publishedAt;
+      if (tags.length) item.tags = tags;
+      return item;
     } catch (_) {
       return null;
     }
@@ -115,11 +170,14 @@
       return words.every((w) => haystack.includes(w));
     });
 
-    rows.sort((a, b) => (
-      isRank
-        ? Number(b.views || 0) - Number(a.views || 0)
-        : Number(b.created_at_unix || 0) - Number(a.created_at_unix || 0)
-    ));
+    const sort = String(opts.sort || (isRank ? 'views' : 'newest'));
+
+    rows.sort((a, b) => {
+      if (sort === 'newest') return Number(b.created_at_unix || 0) - Number(a.created_at_unix || 0);
+      if (sort === 'released') return Number(b.released_at_unix || b.created_at_unix || 0) - Number(a.released_at_unix || a.created_at_unix || 0);
+      if (sort === 'likes') return Number(b.likes || 0) - Number(a.likes || 0);
+      return Number(b.views || 0) - Number(a.views || 0);
+    });
 
     const start = (page - 1) * PAGE_SIZE;
     const items = rows.slice(start, start + PAGE_SIZE).map(toItem).filter(Boolean);
@@ -170,8 +228,7 @@
         title,
         cover,
         coverAspect: 16 / 9,
-        url: u.href,
-        mediaKind: 'video',
+        mediaType: 'video',
       });
     }
     return out;
@@ -552,7 +609,7 @@
     apiVersion: 1,
     key: 'hanime',
     name: 'Hanime.tv',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'anime',
@@ -562,7 +619,6 @@
     homepage: BASE,
     domains: ['hanime.tv', 'hanime-cdn.com', 'guest.freeanimehentai.net'],
     network: { mode: 'native', vpnHint: true },
-    media: { mode: 'native', origin: BASE, scope: 'session' },
     imageHeaders: { Referer: `${BASE}/` },
     linkPatterns: ['hanime\\.tv/videos/hentai/([a-z0-9-]+)'],
     idPattern: '^[a-z0-9-]{1,220}$',
@@ -578,6 +634,7 @@
         layout: 'grid',
         pagination: 'paged',
         options: [
+          { key: 'sort', label: '排序', default: 'views', options: SORT_OPTIONS },
           { key: 'tag', label: '标签', default: '', dynamic: true, options: [] },
           { key: 'brand', label: '作者', default: '', dynamic: true, dependsOn: ['tag'], options: [] },
         ],
@@ -585,6 +642,7 @@
       { key: 'trending', label: '热门', layout: 'grid', pagination: 'paged' },
     ],
     searchFilters: [
+      { key: 'sort', label: '排序', default: 'newest', options: SORT_OPTIONS },
       { key: 'tag', label: '标签', default: '', dynamic: true, options: [] },
       { key: 'brand', label: '作者', default: '', dynamic: true, dependsOn: ['tag'], options: [] },
     ],
@@ -649,21 +707,50 @@
         tags.push({ name, keyword: '', filters: { tag: name } });
       }
       const thumbRaw = Array.isArray(meta.thumbnailUrl) ? meta.thumbnailUrl[0] : meta.thumbnailUrl;
-      return {
+      const duration = formatDuration(meta.duration);
+      const uploaded = String(meta.uploadDate || meta.datePublished || '').trim();
+      let brand = '';
+      if (database) {
+        const matchRow = database.find((r) => r && r.slug === id);
+        if (matchRow && matchRow.brand) brand = String(matchRow.brand).trim();
+      }
+      if (!brand) {
+        const brandEl = doc.selectFirst('main a[href*="/browse/brands/"], .brand-link, [itemprop="author"] [itemprop="name"]');
+        if (brandEl) brand = Jmlis.utils.collapseWhitespace(brandEl.text());
+      }
+      let views = 0;
+      if (meta.interactionStatistic) {
+        const statsList = Array.isArray(meta.interactionStatistic) ? meta.interactionStatistic : [meta.interactionStatistic];
+        for (const st of statsList) {
+          const cnt = Number(st && st.userInteractionCount);
+          if (Number.isFinite(cnt) && cnt > 0) {
+            views = Math.floor(cnt);
+            break;
+          }
+        }
+      }
+      const stats = {};
+      if (views > 0) stats.views = views;
+      const detail = {
         id,
         title: String(meta.name),
         cover: safeHttpsHref(thumbRaw, BASE),
         coverAspect: 16 / 9,
         url,
         description: String(meta.description || ''),
-        duration: String(meta.duration || ''),
         chapters: null,
         singleChapterId: id,
-        mediaKind: 'video',
+        mediaType: 'video',
         tags: tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [],
-        authors: [],
+        authors: brand ? [brand] : [],
+        authorSearch: brand ? { keyword: '', filters: { brand } } : null,
         related: parseCards(doc).filter((x) => x.id !== id),
       };
+      if (duration) detail.duration = duration;
+      if (uploaded) detail.uploaded = uploaded;
+      if (views > 0) detail.views = views;
+      if (Object.keys(stats).length) detail.stats = stats;
+      return detail;
     },
 
     async comments(value, req = {}) {
@@ -845,7 +932,8 @@
         if (!Number.isInteger(quality) || quality <= 0 || quality > 4320) continue;
         seen.add(source.src);
         streams.push({
-          quality,
+          _rank: quality,
+          quality: String(quality),
           label: `${quality}P`,
           url: `${BASE}${source.src}`,
           format: 'hls',
@@ -855,9 +943,18 @@
       if (!streams.length) {
         throw Jmlis.error('PARSE', '视频解析失败');
       }
-      streams.sort((a, b) => b.quality - a.quality);
-      streams[0].preferred = true;
-      return streams;
+      streams.sort((a, b) => b._rank - a._rank);
+      return streams.map((item, idx) => {
+        const entry = {
+          quality: item.quality,
+          label: item.label,
+          url: item.url,
+          format: item.format,
+          headers: item.headers,
+        };
+        if (idx === 0) entry.preferred = true;
+        return entry;
+      });
     },
   });
 })();

@@ -2,6 +2,7 @@
   const BASE = 'https://sinparty.com';
   const API_BASE = 'https://api.sinparty.com/v2/web/live-cams/web-rtc';
   const DOMAINS = ['sinparty.com'];
+  const PAGE_SIZE = 20;
   const ID_RE = /^user[0-9a-f]{8,64}$/;
   const DOMAIN_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
 
@@ -47,24 +48,39 @@
       !x.creator_user_hash ||
       !x.model_hash ||
       !x.slug ||
-      (x.live_status !== true && x.isLive !== true) ||
-      x.type !== 'public'
+      (x.live_status !== true && x.isLive !== true)
     ) {
       return null;
     }
-    const cover = String(x.thumbnail_url || '');
-    if (!cover) return null;
-    return {
+    const coverUrl = publicHttpsUrl(x.thumbnail_url, BASE);
+    if (!coverUrl) return null;
+    const views = Number(x.viewers) || 0;
+    const rel = String(x.live_url || `/${x.slug}`);
+    const resolvedUrl = publicHttpsUrl(Jmlis.url.resolve(BASE, rel), BASE);
+    const out = {
       id: String(x.creator_user_hash),
-      title: String(x.title || x.slug),
-      cover,
+      title: String(x.title || x.username || x.name || x.slug),
+      cover: coverUrl.href,
       coverAspect: 16 / 9,
       subtitle: String(x.country || ''),
-      views: Number(x.viewers) || 0,
-      url: BASE + String(x.live_url || `/${x.slug}`),
+      views,
+      url: resolvedUrl ? resolvedUrl.href : Jmlis.url.resolve(BASE, `/${x.slug}`),
       mediaType: 'video',
       chapters: null,
+      isLive: true,
     };
+    if (x.type && x.type !== 'public') out.locked = true;
+    if (views > 0) out.stats = { views: Math.floor(views) };
+    const authorName = String(x.username || x.name || x.slug || '').trim();
+    if (authorName) {
+      out.authors = [authorName];
+      out.author = {
+        name: authorName,
+        handle: String(x.slug || ''),
+        search: { keyword: authorName },
+      };
+    }
+    return out;
   }
 
   async function fetchApi(ctx, path, opts = {}) {
@@ -87,7 +103,7 @@
     apiVersion: 1,
     key: 'sinparty',
     name: 'SinParty',
-    version: '1.1.0',
+    version: '1.1.2',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'live',
@@ -96,10 +112,10 @@
     description: '自营公开直播间',
     homepage: `${BASE}/`,
     domains: DOMAINS,
-    network: { mode: 'native', origin: BASE, vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: BASE },
+    network: { mode: 'native', vpnHint: true },
     imageHeaders: { Referer: `${BASE}/` },
     idPattern: '^user[0-9a-f]{8,64}$',
+    linkPatterns: ['sinparty\\.com/(user[0-9a-f]{8,64})(?:[/?#]|$)'],
     defaultFeed: 'popular',
     layout: 'grid',
     pagination: 'infinite',
@@ -120,22 +136,20 @@
         const rawCount = data.items.length;
         const total = Number(data.total);
         hasNext = rawCount > 0 && Number.isFinite(total) && total > 0
-          ? (curPage * rawCount < total)
-          : rawCount >= 20;
+          ? ((curPage - 1) * PAGE_SIZE + rawCount < total)
+          : rawCount >= PAGE_SIZE;
         const candidates = data.items.map(buildItem).filter(Boolean);
         const checked = await Jmlis.utils.mapLimit(candidates, 4, async (item) => {
           try {
             const room = await fetchApi(this, `/${encodeURIComponent(item.id)}`);
-            if (
-              !room ||
-              room.user_hash !== item.id ||
-              room.isLive !== true ||
-              room.type !== 'public' ||
-              !publicHttpsUrl(room.playback_url, BASE)
-            ) {
+            if (!room || room.user_hash !== item.id || room.isLive !== true) {
               return null;
             }
-            return item;
+            const isLocked = room.type !== 'public';
+            if (!isLocked && !publicHttpsUrl(room.playback_url, BASE)) {
+              return null;
+            }
+            return isLocked ? { ...item, locked: true } : item;
           } catch (err) {
             if (err && (err.code === 'HTTP' || err.code === 'NOT_FOUND')) {
               return null;
@@ -155,34 +169,75 @@
     async detail(value) {
       const id = validId(value);
       const d = await fetchApi(this, `/${encodeURIComponent(id)}`);
-      if (!d || d.user_hash !== id || !d.isLive || d.type !== 'public') {
+      if (!d || d.user_hash !== id || !d.isLive) {
         throw Jmlis.error('NOT_FOUND', '直播间不存在或已下线');
       }
       const path = String(d.live_url || '');
       const validUrl = path ? sameDomainHttpsUrl(path, BASE, DOMAINS) : null;
-      return {
+      const slug = String(d.slug || path.split('/').filter(Boolean).pop() || '').trim();
+      const title = String(d.title || d.username || d.name || slug || id).trim();
+      const coverUrl = publicHttpsUrl(d.thumbnail_url || d.snapshot, BASE);
+      const authorName = String(d.username || d.name || slug || '').trim();
+      const tags = [];
+      const seenTags = new Set();
+      const addTag = (val) => {
+        const t = String(val || '').trim();
+        if (!t) return;
+        const key = t.toLowerCase();
+        if (seenTags.has(key)) return;
+        seenTags.add(key);
+        tags.push(t);
+      };
+      if (d.country) addTag(d.country);
+      if (Array.isArray(d.tags)) {
+        for (const t of d.tags) {
+          addTag(typeof t === 'string' ? t : (t && t.name));
+        }
+      }
+      const views = Number(d.viewers);
+      const detail = {
         id,
-        title: path.split('/').filter(Boolean).pop() || id,
-        cover: String(d.thumbnail_url || d.snapshot || ''),
+        title,
+        cover: coverUrl ? coverUrl.href : '',
         coverAspect: 16 / 9,
         url: validUrl ? validUrl.href : '',
         mediaType: 'video',
         chapters: null,
         description: String(d.details || ''),
-        tags: [],
+        tags,
+        isLive: true,
       };
+      if (d.type !== 'public') detail.locked = true;
+      if (authorName) {
+        detail.authors = [authorName];
+        const author = { name: authorName, search: { keyword: authorName } };
+        if (slug) author.handle = slug;
+        detail.author = author;
+      }
+      if (Number.isFinite(views) && views > 0) {
+        detail.views = Math.floor(views);
+        detail.stats = { views: Math.floor(views) };
+      }
+      return detail;
     },
 
     async videos(value) {
       const id = validId(value);
       const d = await fetchApi(this, `/${encodeURIComponent(id)}`);
-      const media = d ? publicHttpsUrl(d.playback_url, BASE) : null;
-      if (!media || d.user_hash !== id || d.isLive !== true || d.type !== 'public') {
+      if (!d || d.user_hash !== id || d.isLive !== true) {
+        throw Jmlis.error('UNSUPPORTED', '直播间暂无可用播放地址');
+      }
+      if (d.type !== 'public') {
+        throw Jmlis.error('LOGIN_REQUIRED', '该直播间为非公开或付费房间');
+      }
+      const media = publicHttpsUrl(d.playback_url, BASE);
+      if (!media) {
         throw Jmlis.error('UNSUPPORTED', '直播间暂无可用播放地址');
       }
       return [
         {
           url: media.href,
+          quality: 'live',
           format: 'hls',
           label: '直播',
           preferred: true,

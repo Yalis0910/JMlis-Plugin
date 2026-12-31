@@ -80,6 +80,16 @@
   let cachedHotWords = null;
   let cachedHotWordsAt = 0;
   const chapterCache = Jmlis.utils.lruMap(8);
+  const postCoterieCache = Jmlis.utils.lruMap(32);
+
+  function clampAspect(w, h, fallback) {
+    const nw = Number(w) || 0;
+    const nh = Number(h) || 0;
+    if (nw > 0 && nh > 0) {
+      return Math.max(0.21, Math.min(4.99, Number((nw / nh).toFixed(2))));
+    }
+    return fallback;
+  }
 
   function firstStr(val) {
     if (val === null || val === undefined) return '';
@@ -258,16 +268,28 @@
     const chapNum = Number(item.chapterNewNum) || 0;
     const badge = item.isEnd === true ? '完结' : (chapNum > 0 ? `更新至${chapNum}话` : '');
     const views = Number(item.fakeWatchTimes);
+    const likesNum = Number(item.fakeLikes);
+    const commentsNum = Number(item.commentNum);
+    const authorName = Jmlis.utils.collapseWhitespace(item.authorName || '');
+    const stats = {
+      views: views > 0 ? Math.floor(views) : undefined,
+      likes: likesNum > 0 ? Math.floor(likesNum) : undefined,
+      comments: commentsNum > 0 ? Math.floor(commentsNum) : undefined,
+    };
     return {
       id: `comic:${cid}`,
       mediaType: 'comic',
       title: Jmlis.utils.collapseWhitespace(item.comicsTitle || item.title || ''),
       cover,
+      authors: authorName ? [authorName] : undefined,
       category: '漫画',
       language: 'zh',
       badge: badge || undefined,
       views: views > 0 ? Math.floor(views) : undefined,
+      likes: likesNum > 0 ? String(Math.floor(likesNum)) : undefined,
+      stats: (stats.views || stats.likes || stats.comments) ? stats : undefined,
       uploaded: formatDate(item.createdAt) || undefined,
+      locked: item.canWatch === false ? true : undefined,
     };
   }
 
@@ -281,19 +303,51 @@
       authImageCdn: item.authImageCdn || authImageCdn,
       authPath: item.authCoverImg,
     }).primary;
-    const cat = (item.classify && (item.classify.classifyTitle || item.classify.title)) || categoryFallback || '动漫';
+    const cat = (item.classify && (item.classify.classifyTitle || item.classify.title))
+      || categoryFallback
+      || (item.isAnime ? '动漫' : '视频');
     const views = Number(item.fakeWatchNum);
+    const likesNum = Number(item.fakeLikes);
+    const commentsNum = Number(item.commentNum);
+    const nick = Jmlis.utils.collapseWhitespace(item.nickName || '');
+    const uid = String(item.userId || '').trim();
+    const avatar = buildImagePair({
+      domain: item.domain || domain,
+      path: item.logo,
+      authImageCdn: item.authImageCdn || authImageCdn,
+      authPath: item.authLogo,
+    }).primary;
+    const authorSearch = /^\d{1,12}$/.test(uid)
+      ? { keyword: '', filters: { type: 'post', userId: uid } }
+      : (nick ? { keyword: nick, filters: { type: 'video' } } : undefined);
+    const author = nick
+      ? {
+          name: nick,
+          avatar: avatar || undefined,
+          search: authorSearch,
+        }
+      : undefined;
+    const stats = {
+      views: views > 0 ? Math.floor(views) : undefined,
+      likes: likesNum > 0 ? Math.floor(likesNum) : undefined,
+      comments: commentsNum > 0 ? Math.floor(commentsNum) : undefined,
+    };
     return {
       id: `video:${vid}`,
       mediaType: 'video',
       title: Jmlis.utils.collapseWhitespace(item.title || ''),
       cover,
-      coverAspect: 1.77,
+      coverAspect: clampAspect(item.width, item.height, 1.77),
       duration: formatDuration(item.playTime) || undefined,
+      authors: nick ? [nick] : [],
+      author,
       category: cat,
       language: 'zh',
       views: views > 0 ? Math.floor(views) : undefined,
+      likes: likesNum > 0 ? String(Math.floor(likesNum)) : undefined,
+      stats: (stats.views || stats.likes || stats.comments) ? stats : undefined,
       uploaded: formatDate(item.createdAt) || undefined,
+      locked: item.canWatch === false ? true : undefined,
     };
   }
 
@@ -360,7 +414,7 @@
     const imgs = Array.isArray(item.dynamicImg) ? item.dynamicImg : [];
     const authImgs = Array.isArray(item.authDynamicImg) ? item.authDynamicImg : [];
     const imgCount = Math.max(imgs.length, authImgs.length);
-    if (!hasVideo && imgCount === 0) return null;
+    const locked = item.canWatch === false ? true : undefined;
 
     const coteries = Array.isArray(item.coteries) ? item.coteries : [];
     const firstCoterie = coteries[0] && typeof coteries[0] === 'object' ? coteries[0] : null;
@@ -404,11 +458,7 @@
         authImageCdn: v.authImageCdn || item.authImageCdn || authImageCdn,
         authPath: v.authCoverImg,
       }).primary;
-      const w = Number(v.width) || 0;
-      const h = Number(v.height) || 0;
-      const vAspect = w > 0 && h > 0
-        ? Math.max(0.6, Math.min(2.2, Number((w / h).toFixed(2))))
-        : 1.77;
+      const vAspect = clampAspect(v.width, v.height, 1.77);
       media.push({
         type: 'video',
         preview: vCover || undefined,
@@ -453,6 +503,7 @@
         publishedAt: publishedAt || undefined,
         media,
         stats,
+        locked,
       };
     }
 
@@ -464,20 +515,21 @@
       title,
       content: contentText,
       cover,
-      pages: imgCount,
+      pages: imgCount > 0 ? imgCount : undefined,
       authors: nick ? [nick] : [],
       author,
       category: cat,
       community: cat,
       communitySearch,
       language: 'zh',
-      badge: `${imgCount}P`,
+      badge: imgCount > 0 ? `${imgCount}P` : '文字动态',
       views: views > 0 ? Math.floor(views) : undefined,
       likes: likesNum > 0 ? String(Math.floor(likesNum)) : undefined,
       uploaded,
       publishedAt: publishedAt || undefined,
       media,
       stats,
+      locked,
     };
   }
 
@@ -490,7 +542,7 @@
     return { post, domain, authCdn };
   }
 
-  function mapComments(data, fallbackDomain, fallbackAuthCdn, parentId) {
+  function mapComments(data, fallbackDomain, fallbackAuthCdn) {
     const list = Array.isArray(data && data.data) ? data.data : [];
     const domain = (data && data.domain) || fallbackDomain || '';
     const authCdn = (data && data.authImageCdn) || fallbackAuthCdn || '';
@@ -505,7 +557,7 @@
         authPath: c.authLogo,
       }).primary;
       const replyCount = Number(c.replyNum) || 0;
-      const item = {
+      return {
         id: String(c.commentId || c.id || ''),
         author: {
           name: String(c.nickName || '匿名用户'),
@@ -517,8 +569,6 @@
         replyCount,
         repliesAvailable: replyCount > 0,
       };
-      if (parentId) item.parentId = parentId;
-      return item;
     }).filter(Boolean);
   }
 
@@ -759,7 +809,7 @@
     apiVersion: 1,
     key: 'acfan',
     name: 'ACFAN',
-    version: '1.3.0',
+    version: '1.3.2',
     minAppVersion: '3.1.1',
     type: 'mixed',
     mediaTypes: ['comic', 'video'],
@@ -775,7 +825,6 @@
       '43urh.sy29wrn1.work',
     ],
     network: { mode: 'native', vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: API_BASE },
     imageHeaders: { Referer: `${WEB_BASE}/` },
     imageDecrypt: {
       type: 'xor',
@@ -787,6 +836,7 @@
       'acfan[^/]*/(?:(?:anime|videos)/)?(play/\\d+)',
       'acfan[^/]*/(community/\\d+)',
     ],
+    idPattern: '^(comic|video|post):(\\d{1,12})$',
     defaultFeed: 'comics',
     feeds: [
       {
@@ -794,6 +844,8 @@
         label: '漫画',
         mediaType: 'comic',
         layout: 'grid',
+        pagination: 'paged',
+        detailLayout: 'standard',
         options: [
           { key: 'order', label: '排序', default: '1', options: COMIC_ORDER_OPTIONS },
           { key: 'status', label: '状态', default: '0', options: COMIC_STATUS_OPTIONS },
@@ -805,6 +857,8 @@
         label: '动漫',
         mediaType: 'video',
         layout: 'grid',
+        pagination: 'paged',
+        detailLayout: 'standard',
         options: [
           { key: 'classify', label: '频道', default: '动漫', options: ANIME_CLASSIFY_OPTIONS },
           { key: 'sort', label: '排序', default: '0', options: VIDEO_SORT_OPTIONS },
@@ -815,6 +869,8 @@
         label: '视频',
         mediaType: 'video',
         layout: 'grid',
+        pagination: 'paged',
+        detailLayout: 'standard',
         options: [
           { key: 'sort', label: '排序', default: '0', options: VIDEO_SORT_OPTIONS },
         ],
@@ -936,7 +992,6 @@
             ? data.dynamicList
             : (Array.isArray(data && data.data) ? data.data : []);
           const items = rawList
-            .filter((d) => d && !(Number(d.topSortNum) > 0))
             .map((d) => mapDynamicItem(d, (data && data.domain) || fallbackDomain, (data && data.authImageCdn) || DEFAULT_IMAGE_CDN))
             .filter(Boolean);
           return { items, page, hasNext: rawList.length >= pageSize };
@@ -949,7 +1004,6 @@
         });
         const rawList = Array.isArray(data && data.data) ? data.data : [];
         const items = rawList
-          .filter((d) => d && !(Number(d.topSortNum) > 0))
           .map((d) => mapDynamicItem(d, (data && data.domain) || fallbackDomain, (data && data.authImageCdn) || DEFAULT_IMAGE_CDN))
           .filter(Boolean);
         const total = Number(data && data.total) || 0;
@@ -995,9 +1049,28 @@
       }
 
       const self = this;
+      function buildSearchParams(searchType, pageSize) {
+        const params = { searchWord: keyword, page, pageSize, searchType };
+        if (searchType === 2) {
+          const orderNum = Number(filters.order);
+          if (orderNum === 1 || orderNum === 2 || orderNum === 3) params.orderType = orderNum;
+          if (String(filters.status) === '1') params.isEnd = true;
+          else if (String(filters.status) === '2') params.isEnd = false;
+          const tagNum = Number(filters.tagId);
+          if (Number.isInteger(tagNum) && tagNum > 0) params.tagId = tagNum;
+        } else if (searchType === 1) {
+          const sortNum = Number(filters.sort);
+          if (sortNum > 0) params.sortType = sortNum;
+          if (filters.classify) params.classifyTitle = String(filters.classify);
+        } else if (searchType === 3) {
+          if (filters.coterie) params.coterieId = String(filters.coterie);
+          if (/^\d{1,12}$/.test(String(filters.userId || ''))) params.userId = String(filters.userId);
+        }
+        return params;
+      }
       function runSearch(searchType, pageSize) {
         return apiRequest(self, 'GET', '/api/search/public/keyWord', {
-          params: { searchWord: keyword, page, pageSize, searchType },
+          params: buildSearchParams(searchType, pageSize),
         });
       }
 
@@ -1013,7 +1086,7 @@
         const pageSize = 20;
         const data = await runSearch(1, pageSize);
         const raw = Array.isArray(data && data.videoList) ? data.videoList : [];
-        const items = raw.map((it) => mapVideoItem(it, data.domain, data.authImageCdn, '动漫')).filter(Boolean);
+        const items = raw.map((it) => mapVideoItem(it, data.domain, data.authImageCdn, '')).filter(Boolean);
         return { items, page, hasNext: raw.length >= pageSize };
       }
 
@@ -1025,16 +1098,17 @@
         return { items, page, hasNext: raw.length >= pageSize };
       }
 
+      const pageSize = 20;
       const [comicData, videoData, postData] = await Promise.all([
-        runSearch(2, 10).catch(() => null),
-        runSearch(1, 10).catch(() => null),
-        runSearch(3, 8).catch(() => null),
+        runSearch(2, pageSize).catch(() => null),
+        runSearch(1, pageSize).catch(() => null),
+        runSearch(3, pageSize).catch(() => null),
       ]);
       const comicsRaw = comicData && Array.isArray(comicData.comicsList) ? comicData.comicsList : [];
       const videosRaw = videoData && Array.isArray(videoData.videoList) ? videoData.videoList : [];
       const postsRaw = postData && Array.isArray(postData.dynamicList) ? postData.dynamicList : [];
       const comics = comicsRaw.map((it) => mapComicItem(it, comicData.domain, comicData.authImageCdn)).filter(Boolean);
-      const videos = videosRaw.map((it) => mapVideoItem(it, videoData.domain, videoData.authImageCdn, '动漫')).filter(Boolean);
+      const videos = videosRaw.map((it) => mapVideoItem(it, videoData.domain, videoData.authImageCdn, '')).filter(Boolean);
       const posts = postsRaw.map((it) => mapDynamicItem(it, postData.domain, postData.authImageCdn)).filter(Boolean);
       const items = [];
       const maxLen = Math.max(comics.length, videos.length, posts.length);
@@ -1046,7 +1120,7 @@
       return {
         items,
         page,
-        hasNext: comicsRaw.length >= 10 || videosRaw.length >= 10 || postsRaw.length >= 8,
+        hasNext: comicsRaw.length >= pageSize || videosRaw.length >= pageSize || postsRaw.length >= pageSize,
       };
     },
 
@@ -1110,7 +1184,7 @@
         }
 
         const authorName = Jmlis.utils.collapseWhitespace(data.authorName || '');
-        const authors = authorName && authorName !== 'AcFan官方' ? [authorName] : [];
+        const authors = authorName ? [authorName] : [];
 
         let related = [];
         try {
@@ -1123,6 +1197,13 @@
         } catch (_) {}
 
         const views = Number(data.fakeWatchTimes);
+        const likesNum = Number(data.fakeLikes);
+        const commentsNum = Number(data.commentNum);
+        const comicStats = {
+          views: views > 0 ? Math.floor(views) : undefined,
+          likes: likesNum > 0 ? Math.floor(likesNum) : undefined,
+          comments: commentsNum > 0 ? Math.floor(commentsNum) : undefined,
+        };
         return {
           id: parsed.workId,
           mediaType: 'comic',
@@ -1137,11 +1218,13 @@
           description: Jmlis.utils.collapseWhitespace(data.info || data.description || ''),
           views: views > 0 ? Math.floor(views) : undefined,
           likes: formatLikes(data.fakeLikes) || undefined,
+          stats: (comicStats.views || comicStats.likes || comicStats.comments) ? comicStats : undefined,
           uploaded: formatDate(data.updatedAt || data.createdAt) || undefined,
           chapters: chapterItems.length > 1 ? chapterItems : null,
           singleChapterId: chapterItems.length === 1 ? chapterItems[0].id : null,
           tags: tagGroups,
           related,
+          locked: data.canWatch === false ? true : undefined,
         };
       }
 
@@ -1166,6 +1249,11 @@
         const views = Number(post.lookedNum);
         const likes = formatLikes(post.fakeLikes) || undefined;
         const uploaded = formatDate(post.createdAt) || undefined;
+        const communityStats = {
+          views: views > 0 ? Math.floor(views) : undefined,
+          likes: Number(post.fakeLikes) > 0 ? Math.floor(Number(post.fakeLikes)) : undefined,
+          comments: Number(post.commentNum) > 0 ? Math.floor(Number(post.commentNum)) : undefined,
+        };
         const tagGroups = [];
         if (coteries.length > 0) {
           const tItems = coteries.map((c) => {
@@ -1181,16 +1269,17 @@
         let related = [];
         const firstCoterieId = coteries[0] && coteries[0].id ? String(coteries[0].id).trim() : '';
         if (firstCoterieId) {
+          postCoterieCache.set(parsed.id, firstCoterieId);
           try {
             const recData = await apiRequest(this, 'GET', '/api/coterie/public/coterieListByCoterId', {
-              params: { id: firstCoterieId, page: 1, pageSize: 8 },
+              params: { id: firstCoterieId, page: 1, pageSize: 10 },
               timeout: 8000,
             });
             const recList = Array.isArray(recData && recData.dynamicList)
               ? recData.dynamicList
               : (Array.isArray(recData && recData.data) ? recData.data : []);
             related = recList
-              .filter((d) => d && String(d.dynamicId || '') !== parsed.id && !(Number(d.topSortNum) > 0))
+              .filter((d) => d && String(d.dynamicId || '') !== parsed.id)
               .map((d) => mapDynamicItem(d, (recData && recData.domain) || fallbackDomain, (recData && recData.authImageCdn) || DEFAULT_IMAGE_CDN))
               .filter(Boolean);
           } catch (_) {}
@@ -1230,11 +1319,7 @@
             authPath: v.authCoverImg,
             fallbackDomain,
           }).primary;
-          const w = Number(v.width) || 0;
-          const h = Number(v.height) || 0;
-          const vAspect = w > 0 && h > 0
-            ? Math.max(0.6, Math.min(2.2, Number((w / h).toFixed(2))))
-            : 1.77;
+          const vAspect = clampAspect(v.width, v.height, 1.77);
           postMedia.push({
             type: 'video',
             preview: vCover || undefined,
@@ -1261,7 +1346,6 @@
           return {
             id: parsed.workId,
             mediaType: 'video',
-            mediaKind: 'video',
             detailLayout: 'post',
             title,
             content: description,
@@ -1282,17 +1366,16 @@
             likes,
             uploaded,
             publishedAt: postPublishedAt,
+            stats: communityStats,
             media: postMedia,
             chapters: null,
             singleChapterId: parsed.workId,
             tags: tagGroups,
             related,
+            locked: post.canWatch === false ? true : undefined,
           };
         }
 
-        if (postImgCount === 0) {
-          throw Jmlis.error('UNSUPPORTED', '该纯文字动态不包含图片或视频');
-        }
         const cover = (postMedia[0] && postMedia[0].url) || '';
         return {
           id: parsed.workId,
@@ -1311,16 +1394,18 @@
           communitySearch: postCommunitySearch,
           language: 'zh',
           description,
-          pages: postImgCount,
+          pages: postImgCount > 0 ? postImgCount : undefined,
           views: views > 0 ? Math.floor(views) : undefined,
           likes,
           uploaded,
           publishedAt: postPublishedAt,
+          stats: communityStats,
           media: postMedia,
           chapters: null,
-          singleChapterId: parsed.workId,
+          singleChapterId: postImgCount > 0 ? parsed.workId : null,
           tags: tagGroups,
           related,
+          locked: post.canWatch === false ? true : undefined,
         };
       }
 
@@ -1337,9 +1422,7 @@
         authPath: data.authCoverImg,
         fallbackDomain,
       }).primary;
-      const w = Number(data.width) || 0;
-      const h = Number(data.height) || 0;
-      const coverAspect = w > 0 && h > 0 ? Number((w / h).toFixed(2)) : 1.77;
+      const coverAspect = clampAspect(data.width, data.height, 1.77);
       const category = (data.classify && data.classify.classifyTitle) || (data.isAnime ? '动漫' : '视频');
       const tagGroups = [];
       if (Array.isArray(data.tagTitles) && data.tagTitles.length > 0) {
@@ -1362,28 +1445,54 @@
 
       const views = Number(data.fakeWatchNum);
       const subtitle = Jmlis.utils.collapseWhitespace(data.subtitle || '');
+      const uploaderName = Jmlis.utils.collapseWhitespace(data.nickName || '');
+      const videoUid = String(data.userId || '').trim();
+      const videoAvatar = buildImagePair({
+        domain: data.imgDomain || data.domain,
+        path: data.logo,
+        authImageCdn: data.authImageCdn,
+        authPath: data.authLogo,
+        fallbackDomain,
+      }).primary;
+      const videoAuthorSearch = /^\d{1,12}$/.test(videoUid)
+        ? { keyword: '', filters: { type: 'post', userId: videoUid } }
+        : (uploaderName ? { keyword: uploaderName, filters: { type: 'video' } } : undefined);
+      const videoAuthor = uploaderName
+        ? {
+            name: uploaderName,
+            avatar: videoAvatar || undefined,
+            search: videoAuthorSearch,
+          }
+        : undefined;
       return {
         id: parsed.workId,
         mediaType: 'video',
-        mediaKind: 'video',
         title: Jmlis.utils.collapseWhitespace(data.title || ''),
         subtitle: subtitle || undefined,
         cover,
         coverAspect,
         duration: formatDuration(data.playTime) || undefined,
         url: `${WEB_BASE}/play/${parsed.id}`,
-        authors: [],
-        uploader: Jmlis.utils.collapseWhitespace(data.nickName || '') || undefined,
+        authors: uploaderName ? [uploaderName] : [],
+        author: videoAuthor,
+        authorSearch: videoAuthorSearch,
+        uploader: uploaderName || undefined,
         category,
         language: 'zh',
         description: subtitle,
         views: views > 0 ? Math.floor(views) : undefined,
         likes: formatLikes(data.fakeLikes) || undefined,
+        stats: {
+          views: views > 0 ? Math.floor(views) : undefined,
+          likes: Number(data.fakeLikes) > 0 ? Math.floor(Number(data.fakeLikes)) : undefined,
+          comments: Number(data.commentNum) > 0 ? Math.floor(Number(data.commentNum)) : undefined,
+        },
         uploaded: formatDate(data.createdAt) || undefined,
         chapters: null,
         singleChapterId: parsed.workId,
         tags: tagGroups,
         related,
+        locked: data.canWatch === false ? true : undefined,
       };
     },
 
@@ -1391,7 +1500,30 @@
       const parsed = parseWorkId(workId);
       const page = Math.max(1, Math.floor(Number(req.page) || 1));
       if (parsed.type === 'post') {
-        return { items: [], page, hasNext: false };
+        let coterieId = postCoterieCache.get(parsed.id) || '';
+        if (!coterieId) {
+          const rawData = await apiRequest(this, 'GET', '/api/community/dynamic/public/dynamicInfo', {
+            params: { dynamicId: parsed.id },
+          });
+          const { post } = unwrapDynamicPayload(rawData);
+          const coteries = post && Array.isArray(post.coteries) ? post.coteries : [];
+          coterieId = coteries[0] && coteries[0].id ? String(coteries[0].id).trim() : '';
+          if (coterieId) postCoterieCache.set(parsed.id, coterieId);
+        }
+        if (!coterieId) return { items: [], page, hasNext: false };
+        const pageSize = 10;
+        const fallbackDomain = await ensureBaseImageDomain(this);
+        const recData = await apiRequest(this, 'GET', '/api/coterie/public/coterieListByCoterId', {
+          params: { id: coterieId, page, pageSize },
+        });
+        const recList = Array.isArray(recData && recData.dynamicList)
+          ? recData.dynamicList
+          : (Array.isArray(recData && recData.data) ? recData.data : []);
+        const items = recList
+          .filter((d) => d && String(d.dynamicId || '') !== parsed.id)
+          .map((d) => mapDynamicItem(d, (recData && recData.domain) || fallbackDomain, (recData && recData.authImageCdn) || DEFAULT_IMAGE_CDN))
+          .filter(Boolean);
+        return { items, page, hasNext: recList.length >= pageSize };
       }
       if (parsed.type === 'video') {
         const pageSize = 10;
@@ -1399,7 +1531,7 @@
           params: { videoId: parsed.id, page, pageSize },
         });
         const list = Array.isArray(data && data.data) ? data.data : [];
-        const items = list.map((it) => mapVideoItem(it, data && data.domain, data && data.authImageCdn, '动漫')).filter(Boolean);
+        const items = list.map((it) => mapVideoItem(it, data && data.domain, data && data.authImageCdn, '')).filter(Boolean);
         const total = Number(data && data.total) || 0;
         const hasNext = total > 0 ? page * pageSize < total : list.length >= pageSize;
         return { items, page, hasNext };
@@ -1435,10 +1567,10 @@
 
       const data = await apiRequest(this, 'GET', path, { params });
       const rawList = Array.isArray(data && data.data) ? data.data : [];
-      const items = mapComments(data, fallbackDomain, DEFAULT_IMAGE_CDN, parentId);
+      const items = mapComments(data, fallbackDomain, DEFAULT_IMAGE_CDN);
       const total = Number(data && data.total) || 0;
       const hasNext = total > 0 ? page * pageSize < total : rawList.length >= pageSize;
-      return { items, page, hasNext };
+      return { items, page, hasNext, total: total > 0 ? total : undefined };
     },
 
     async chapter(workId, chapterId) {

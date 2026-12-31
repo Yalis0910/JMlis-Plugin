@@ -56,7 +56,7 @@
     return img ? absolute(img.attr('data-src') || img.attr('src')) : '';
   }
 
-  async function fetchDocument(plugin, path, params) {
+  async function fetchPage(plugin, path, params) {
     const res = await plugin.http.get(BASE + path, {
       params,
       headers: {
@@ -70,7 +70,26 @@
     if (res.status < 200 || res.status >= 300) {
       throw Jmlis.error('HTTP', 'AI短剧请求失败', { statusCode: res.status });
     }
-    return await Jmlis.html.parse(res.body);
+    const html = String(res.body || '');
+    const doc = await Jmlis.html.parse(html);
+    return { html, doc };
+  }
+
+  async function fetchDocument(plugin, path, params) {
+    const { doc } = await fetchPage(plugin, path, params);
+    return doc;
+  }
+
+  function extractInitialData(html) {
+    const re = /<script\b[^>]*\bid\s*=\s*(?:"videoInitialData"|'videoInitialData'|videoInitialData)(?:\s[^>]*)?>([\s\S]*?)<\/script>/i;
+    const m = re.exec(String(html || ''));
+    if (!m || !m[1]) return null;
+    try {
+      const parsed = JSON.parse(m[1]);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   function parseCards(root, ranking = false) {
@@ -137,22 +156,26 @@
     for (const a of grid.select('a[href]')) {
       const u = Jmlis.url.parse(a.attr('href'), BASE);
       const m = u ? /^\/video\/([1-9]\d*)\/(?:([1-9]\d*)\/)?$/.exec(u.pathname) : null;
-      if (!u || u.origin !== BASE || !m || m[1] !== id) {
-        throw Jmlis.error('PARSE', 'AI短剧详情解析失败');
-      }
+      if (!u || u.origin !== BASE || !m || m[1] !== id) continue;
       const ep = m[2] || '1';
-      if (!seen.has(ep)) {
-        seen.add(ep);
-        chapters.push({ id: ep, title: `第${ep}集` });
-      }
+      if (seen.has(ep)) continue;
+      seen.add(ep);
+      const rawText = Jmlis.utils.collapseWhitespace(a.text());
+      const title = rawText || `第${ep}集`;
+      const durEl = a.selectFirst('.ep-dur, .duration, .time');
+      const duration = durEl ? Jmlis.utils.collapseWhitespace(durEl.text()) : '';
+      const isVip = Boolean(
+        a.selectFirst('.vip, .lock, .is-vip, .badge-vip') ||
+        /\bvip\b|会员|付费/i.test(a.attr('class') || '') ||
+        /\bvip\b|会员|付费/i.test(rawText)
+      );
+      const chapter = { id: ep, title, mediaType: 'video' };
+      if (duration) chapter.duration = duration;
+      if (isVip) chapter.locked = true;
+      chapters.push(chapter);
     }
     chapters.sort((a, b) => Number(a.id) - Number(b.id));
-    const total = Number(grid.attr('data-total'));
-    if (
-      !chapters.length ||
-      chapters.length !== total ||
-      chapters.some((c, i) => Number(c.id) !== i + 1)
-    ) {
+    if (!chapters.length) {
       throw Jmlis.error('PARSE', 'AI短剧详情解析失败');
     }
     return chapters;
@@ -162,7 +185,7 @@
     apiVersion: 1,
     key: 'huangdou',
     name: '黄豆短剧',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'aiDrama',
@@ -179,16 +202,7 @@
       keyBase64: 'ZjVkOTY1ZGY3NTMzNjI3MA==',
       ivBase64: 'OTdiNjAzOTRhYmMyZmJlMQ==',
     },
-    network: { mode: 'native', origin: BASE, vpnHint: true },
-    media: {
-      mode: 'native',
-      scope: 'session',
-      origin: BASE,
-      requestHeaders: {
-        'x-cdn-auth': { scope: 'playback-origin' },
-        'x-cdn-app': { scope: 'playback-origin' },
-      },
-    },
+    network: { mode: 'native', vpnHint: true },
     defaultFeed: 'recommend',
     layout: 'grid',
     pagination: 'infinite',
@@ -306,7 +320,8 @@
 
     async detail(value) {
       const id = workId(value);
-      const doc = await fetchDocument(this, `/drama/${id}/`);
+      const { html, doc } = await fetchPage(this, `/drama/${id}/`);
+      const data = extractInitialData(html) || {};
       const top = doc.selectFirst('.detail-top');
       if (!top || top.attr('data-drama-id') !== id) {
         throw Jmlis.error('PARSE', 'AI短剧详情解析失败');
@@ -315,6 +330,24 @@
       if (!title) throw Jmlis.error('PARSE', 'AI短剧详情解析失败');
       const names = top.select('a[href*="/tag/"]').map((a) => nodeText(a)).filter(Boolean);
       const chapters = parseEpisodes(doc, id);
+      const authorEl = top.selectFirst('.detail-author, .author-name, a[href*="/author/"], a[href*="/up/"]');
+      const author = String(
+        data.author || data.creator || (authorEl ? Jmlis.utils.collapseWhitespace(authorEl.text()) : '')
+      ).trim();
+      const statsText = Jmlis.utils.collapseWhitespace(nodeText(top.selectFirst('.detail-stats, .detail-meta')));
+      const viewsMatch = /(?:播放|热度|观看)[：:\s]*([\d.,]+\s*[万亿wWkKmM]?)/.exec(statsText);
+      const likesMatch = /(?:点赞|喜欢|收藏)[：:\s]*([\d.,]+\s*[万亿wWkKmM]?)/.exec(statsText);
+      const views = data.views != null
+        ? Jmlis.utils.parseCount(data.views)
+        : (viewsMatch ? Jmlis.utils.parseCount(viewsMatch[1]) : 0);
+      const likesNum = data.likesNum != null && Number.isFinite(Number(data.likesNum)) && Number(data.likesNum) > 0
+        ? Math.floor(Number(data.likesNum))
+        : (likesMatch ? Jmlis.utils.parseCount(likesMatch[1]) : 0);
+      const dateMatch = /\d{4}-\d{2}-\d{2}/.exec(statsText);
+      const uploaded = String(data.time || (dateMatch ? dateMatch[0] : '')).trim();
+      const stats = {};
+      if (Number.isFinite(views) && views > 0) stats.views = Math.floor(views);
+      if (Number.isFinite(likesNum) && likesNum > 0) stats.likes = Math.floor(likesNum);
       const result = {
         id,
         title,
@@ -322,8 +355,10 @@
         cover: imageUrl(top.selectFirst('.detail-cover img')),
         coverAspect: COVER_ASPECT,
         description: nodeText(top.selectFirst('#nineDetailIntro')),
-        authors: [],
+        authors: author ? [author] : [],
+        authorSearch: author ? { keyword: author } : null,
         rating: parseFloat(nodeText(top.selectFirst('.detail-stats em'))) || null,
+        mediaType: 'video',
         tags: [
           {
             namespace: 'tag',
@@ -334,6 +369,10 @@
         chapters,
         related: parseCards(doc.selectFirst('.nine-detail-recos')).filter((item) => item.id !== id),
       };
+      if (uploaded) result.uploaded = uploaded;
+      if (Number.isFinite(views) && views > 0) result.views = Math.floor(views);
+      if (Number.isFinite(likesNum) && likesNum > 0) result.likes = String(Math.floor(likesNum));
+      if (Object.keys(stats).length) result.stats = stats;
       if (!chapters) result.singleChapterId = '1';
       return result;
     },
@@ -355,6 +394,9 @@
           },
         }
       );
+      if (response.status === 401 || response.status === 403) {
+        throw Jmlis.error('LOGIN_REQUIRED', '需要登录或开通会员后观看', { statusCode: response.status });
+      }
       if (response.status < 200 || response.status >= 300) {
         throw Jmlis.error('HTTP', `HTTP ${response.status}`, { statusCode: response.status });
       }
@@ -366,18 +408,17 @@
       }
       const data = result && result.data;
       if (!result || result.status !== 1 || !data) {
-        throw Jmlis.error('NOT_FOUND', 'AI短剧该分集暂无可用播放地址');
+        const msg = String((result && result.msg) || '');
+        if (/登录|登入|login|unauthorized|vip|会员|付费|权限/i.test(msg)) {
+          throw Jmlis.error('LOGIN_REQUIRED', msg || '需要登录或开通会员后观看');
+        }
+        throw Jmlis.error('NOT_FOUND', msg || 'AI短剧该分集暂无可用播放地址');
       }
       if (
         String(data.id) !== id ||
         String(data.n !== undefined && data.n !== null ? data.n : data.ep) !== ep ||
         data.manifest_method !== 'GET'
       ) {
-        throw Jmlis.error('PARSE', '媒体数据无效');
-      }
-      const raw = data.streams && data.streams.main;
-      const target = typeof raw === 'string' ? Jmlis.url.parse(raw) : null;
-      if (!target || !/^https?:$/.test(target.protocol) || target.username || target.password) {
         throw Jmlis.error('PARSE', '媒体数据无效');
       }
       const headers = { Referer: `${BASE}/` };
@@ -393,17 +434,35 @@
         headers['x-cdn-auth'] = data.cdn.authValue;
         headers['x-cdn-app'] = String(data.cdn.app);
       }
-      const fallbacks = FALLBACK_HOSTS[target.hostname];
-      const source = {
-        quality: '0',
-        label: '原画',
-        url: target.href,
-        headers,
-        preferred: true,
-        format: 'hls',
+      const streamsObj = data.streams && typeof data.streams === 'object' ? data.streams : {};
+      const candidates = [];
+      const addStream = (lineKey, rawUrl) => {
+        if (typeof rawUrl !== 'string' || !rawUrl.trim()) return;
+        const target = Jmlis.url.parse(rawUrl.trim());
+        if (!target || target.protocol !== 'https:' || target.username || target.password) return;
+        if (candidates.some((c) => c.target.href === target.href)) return;
+        candidates.push({ lineKey, target });
       };
-      if (Array.isArray(fallbacks) && fallbacks.length) source.fallbackHosts = fallbacks;
-      return [source];
+      addStream('main', streamsObj.main);
+      for (const [k, v] of Object.entries(streamsObj)) {
+        if (k !== 'main') addStream(k, v);
+      }
+      if (!candidates.length) {
+        throw Jmlis.error('PARSE', '媒体数据无效');
+      }
+      return candidates.map((cand, idx) => {
+        const fallbacks = FALLBACK_HOSTS[cand.target.hostname];
+        const source = {
+          quality: '0',
+          label: idx === 0 ? '原画' : `备用线路 ${idx}`,
+          url: cand.target.href,
+          headers,
+          format: /\.mp4(?:$|\?)/i.test(cand.target.pathname) ? 'mp4' : 'hls',
+        };
+        if (idx === 0) source.preferred = true;
+        if (Array.isArray(fallbacks) && fallbacks.length) source.fallbackHosts = fallbacks;
+        return source;
+      });
     },
   });
 })();

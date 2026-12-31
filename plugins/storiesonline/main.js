@@ -2,7 +2,7 @@
   'use strict';
 
   const HOME = 'https://storiesonline.net';
-  const ID_RE = /^[sn]\/[1-9]\d{0,12}\/[a-z0-9-]{1,220}(?:\/[1-9]\d{0,5})?$/;
+  const ID_RE = /^[sn]\/[1-9]\d{0,12}\/[a-z0-9-]{1,220}(?:\/[0-9]\d{0,5})?$/;
   const LIST_PATH_RE = /^\/([sn]\/\d+\/[a-z0-9-]+)$/;
   const CAT_PATH_RE = /^\/stories\/bytag\/([a-z0-9-]+)\/?$/;
   const CAT_KEY_RE = /^[a-z0-9-]{1,100}$/;
@@ -145,7 +145,7 @@
         uploaded,
         cover: '',
         language: 'en',
-        mediaKind: 'novel',
+        mediaType: 'novel',
       });
     }
 
@@ -165,7 +165,7 @@
         uploaded: '',
         cover: '',
         language: 'en',
-        mediaKind: 'novel',
+        mediaType: 'novel',
       });
     }
 
@@ -205,7 +205,7 @@
     apiVersion: 1,
     key: 'storiesonline',
     name: 'StoriesOnline',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'novel',
     category: 'novel',
@@ -213,15 +213,12 @@
     color: '#49647D',
     description: '英文长短篇与连载小说，支持推荐、排行、分类、搜索与章节目录；部分正文需要登录',
     homepage: HOME,
-    domains: ['storiesonline.net'],
+    domains: ['storiesonline.net', 'login.wlpc.com'],
     network: { mode: 'native', vpnHint: true },
     browseLayout: 'list',
     account: {
       type: 'cookies',
-      title: '站点账号',
-      required: false,
       loginUrl: `${HOME}/sol-secure/login.php`,
-      loginDomains: ['login.wlpc.com'],
       cookieUrl: `${HOME}/`,
       requiredCookies: [],
     },
@@ -341,21 +338,64 @@
         }
       }
       const authorMeta = doc.selectFirst('meta[name="author"]');
-      const author = authorMeta ? authorMeta.attr('content') : '';
+      const authors = [];
+      const authorSeen = new Set();
+      const metaAuthor = authorMeta ? Jmlis.utils.collapseWhitespace(authorMeta.attr('content')) : '';
+      if (metaAuthor) {
+        authorSeen.add(metaAuthor.toLowerCase());
+        authors.push(metaAuthor);
+      }
+      for (const a of doc.select('a[href^="/a/"]')) {
+        const name = Jmlis.utils.collapseWhitespace(a.text());
+        if (!name || authorSeen.has(name.toLowerCase())) continue;
+        authorSeen.add(name.toLowerCase());
+        authors.push(name);
+      }
       const descMeta = doc.selectFirst('meta[name="description"]');
-      return {
+      const description =
+        (descMeta ? Jmlis.utils.collapseWhitespace(descMeta.attr('content')) : '') ||
+        extractSummary(doc);
+      const category = extractField(doc, 'Genre');
+      const uploaded =
+        extractField(doc, 'Updated') ||
+        extractField(doc, 'Concluded') ||
+        extractField(doc, 'Posted');
+      const tags = [];
+      const tagSeen = new Set();
+      const tagsRaw = extractField(doc, 'Tags');
+      if (tagsRaw) {
+        for (const t of tagsRaw.split(',')) {
+          const name = Jmlis.utils.collapseWhitespace(t);
+          if (!name || tagSeen.has(name.toLowerCase())) continue;
+          tagSeen.add(name.toLowerCase());
+          tags.push(name);
+        }
+      }
+      for (const a of doc.select('a[href*="/stories/bytag/"]')) {
+        const name = Jmlis.utils.collapseWhitespace(a.text());
+        if (!name || tagSeen.has(name.toLowerCase())) continue;
+        tagSeen.add(name.toLowerCase());
+        tags.push(name);
+      }
+      const out = {
         id,
         title,
         cover: '',
         url,
         language: 'en',
-        mediaKind: 'novel',
-        authors: author ? [author] : [],
+        mediaType: 'novel',
+        authors,
         chapters: chapters.length ? chapters : null,
         singleChapterId: chapters.length ? null : id,
-        description: descMeta ? descMeta.attr('content') : '',
-        tags: [],
+        description,
+        category,
+        uploaded,
+        tags,
       };
+      if (authors.length) {
+        out.authorSearch = { keyword: authors[0] };
+      }
+      return out;
     },
 
     async textChapter(value, chapterId) {

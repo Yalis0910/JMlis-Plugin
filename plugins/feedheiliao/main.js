@@ -7,8 +7,6 @@
     homepage: 'https://155.fun',
     home: 'https://heiliao.com',
     domain: 'heiliao.com',
-    archive: true,
-    articleTags: false,
     release: 'https://www.heiliao88.com/',
     releaseSelector: '.tz-lines a.tz-line[href], a.line-long[href]',
     hostPattern: /^(?:www\.)?heiliao[0-9]*\.com$/i,
@@ -24,14 +22,15 @@
   const ORIGIN_STORE_KEY = 'resolved_origin';
   const MAX_BODY_CHARS = 2097152;
   const BODY_SELECTOR = '.detail-page .editormd-preview';
-  const IGNORED_TAGS = new Set(['script', 'style', 'iframe', 'nav', 'form', 'template', 'noscript', 'svg']);
+  const IGNORED_TAGS = new Set(['script', 'style', 'nav', 'form', 'template', 'noscript', 'svg']);
   const IGNORED_CLASSES = new Set([
     'post-actions', 'post-near', 'hot-news-section', 'content-tabs',
     'tags', 'article-download', 'article-ads-btn', 'txt-apps',
   ]);
   const PARAGRAPH_RE = /^(?:p|blockquote|h[1-6]|li|figcaption)$/i;
+  const HEADING_RE = /^h[1-6]$/i;
   const ARTICLE_ID_RE = /^[1-9]\d{0,14}$/;
-  const VIDEO_ID_RE = /^[1-9]\d{0,20}(?:_\d{1,8})?$/;
+  const VIDEO_ID_RE = /^(?:[1-9]\d{0,20}(?:_\d{1,8})?|vid_[1-9]\d{0,6})$/;
   const ARCHIVE_PATH_RE = /^\/archives\/([1-9]\d{0,14})(?:\.html|\/)$/i;
   const PLACEHOLDER_IMG_RE = /\/(?:zw|placeholder)\.(?:png|gif)/i;
 
@@ -125,17 +124,19 @@
   }
 
   async function discoverOrigins(ctx) {
-    const res = await ctx.http.get(SITE.release, { followRedirects: false, timeout: 15000 });
+    const res = await ctx.http.get(SITE.release, { followRedirects: true, timeout: 15000 });
     ctx.http.ensureOk(res);
-    if (res.url !== SITE.release || typeof res.body !== 'string' || res.body.length > MAX_BODY_CHARS) {
+    const resolvedRelease = parsePublicHttpsUrl(res.url || SITE.release);
+    if (!resolvedRelease || typeof res.body !== 'string' || res.body.length > MAX_BODY_CHARS) {
       throw Jmlis.error('PARSE', '加载失败');
     }
+    const baseUrl = resolvedRelease.href;
     const doc = await Jmlis.html.parse(res.body);
     const found = new Set();
     for (const node of doc.select(SITE.releaseSelector)) {
       const href = node.attr('href');
       if (!href) continue;
-      const candidate = Jmlis.url.parse(href, SITE.release);
+      const candidate = Jmlis.url.parse(href, baseUrl);
       if (!candidate) continue;
       if (candidate.protocol === 'https:' && !candidate.username && !candidate.password && !candidate.port &&
           candidate.pathname === '/' && !candidate.search && !candidate.hash &&
@@ -219,7 +220,7 @@
     const u = Jmlis.url.parse(String(value).trim(), base);
     if (!u) return '';
     let candidateHref = u.href;
-    if (SITE.archive && u.origin === SITE.home && base !== SITE.home && !u.username && !u.password) {
+    if (u.origin === SITE.home && base !== SITE.home && !u.username && !u.password) {
       const line = Jmlis.url.parse(base);
       if (line && line.protocol === 'https:' && !line.port && isContentHost(line.hostname)) {
         candidateHref = line.origin + u.pathname + (u.search || '');
@@ -312,24 +313,10 @@
     return hasOwn(attrs, 'data-video_id') && (hasOwn(attrs, 'config') || hasOwn(attrs, 'data-config'));
   }
 
-  function countHttpsLinks(raw) {
-    let count = 0;
-    function walk(node) {
-      if (!node || typeof node === 'string') return;
-      if (node.t === 'a' && node.a && /^https:\/\//i.test(String(node.a.href || ''))) {
-        count++;
-      }
-      const ch = node.c || [];
-      for (let i = 0; i < ch.length; i++) walk(ch[i]);
-    }
-    walk(raw);
-    return count;
-  }
-
   function parsePlayer(raw, base) {
     const attrs = raw.a || {};
     const id = String(attrs['data-video_id'] || '');
-    if (!VIDEO_ID_RE.test(id)) throw Jmlis.error('PARSE', '加载失败');
+    if (!VIDEO_ID_RE.test(id)) return null;
     let data;
     try {
       data = JSON.parse(attrs['data-config'] || attrs['config'] || '{}');
@@ -350,6 +337,36 @@
     return { id, url, format, preview };
   }
 
+  function mediaFormatFromUrl(url, mimeType) {
+    const parsedUrl = url ? Jmlis.url.parse(url) : null;
+    const pathname = parsedUrl ? parsedUrl.pathname : '';
+    if (/\.m3u8$/i.test(pathname) || /mpegurl/i.test(String(mimeType || ''))) return 'hls';
+    if (/\.mp4$/i.test(pathname) || /video\/mp4/i.test(String(mimeType || ''))) return 'mp4';
+    return '';
+  }
+
+  function parseNativeVideo(raw, base, nativeIndex) {
+    const attrs = raw.a || {};
+    let src = imageUrl(attrs.src || attrs['data-src'], base);
+    let mime = attrs.type || '';
+    if (!src && Array.isArray(raw.c)) {
+      for (const ch of raw.c) {
+        if (!ch || typeof ch === 'string' || !ch.t || ch.t.toLowerCase() !== 'source') continue;
+        const sa = ch.a || {};
+        const cand = imageUrl(sa.src || sa['data-src'], base);
+        if (cand) {
+          src = cand;
+          mime = sa.type || '';
+          break;
+        }
+      }
+    }
+    if (!src) return null;
+    const format = mediaFormatFromUrl(src, mime) || 'mp4';
+    const preview = imageUrl(attrs.poster || attrs['data-poster'] || '', base);
+    return { id: `vid_${nativeIndex}`, url: src, format, preview };
+  }
+
   function parseArticleBody(doc, base) {
     const root = doc.selectFirst(BODY_SELECTOR);
     if (!root || !root.__raw) throw Jmlis.error('PARSE', '加载失败');
@@ -358,16 +375,32 @@
     const videosMap = new Map();
     const videoOrder = [];
     const images = [];
+    let nativeVideoSeq = 0;
     let ended = false;
     let pending = '';
+    let activeHeading = false;
+    let activeCaption = false;
 
     function flush() {
       const value = pending.replace(/\s+/g, ' ').trim();
-      if (value) blocks.push({ type: 'text', text: value });
+      if (value) {
+        if (activeCaption) {
+          const prev = blocks.length ? blocks[blocks.length - 1] : null;
+          if (prev && (prev.type === 'image' || prev.type === 'video') && !prev.caption) {
+            prev.caption = value;
+          } else {
+            blocks.push({ type: 'text', text: value, caption: value });
+          }
+        } else if (activeHeading) {
+          blocks.push({ type: 'text', text: value, heading: true });
+        } else {
+          blocks.push({ type: 'text', text: value });
+        }
+      }
       pending = '';
     }
 
-    function walk(node, inText, parentIsRoot, inFigure) {
+    function walk(node, inText) {
       if (ended || node == null) return;
       if (typeof node === 'string') {
         if (inText) pending += node;
@@ -381,17 +414,45 @@
       }
       if (isIgnoredRaw(node)) return;
       const tag = node.t.toLowerCase();
-      if (tag === 'blockquote' && countHttpsLinks(node) > 1) return;
       if (isPlayerRaw(node)) {
         flush();
         const video = parsePlayer(node, base);
-        if (!videosMap.has(video.id)) videoOrder.push(video.id);
-        videosMap.set(video.id, video);
-        blocks.push({ type: 'video', id: video.id, preview: video.preview });
+        if (video) {
+          if (!videosMap.has(video.id)) videoOrder.push(video.id);
+          videosMap.set(video.id, video);
+          blocks.push({ type: 'video', id: video.id, preview: video.preview });
+        }
+        return;
+      }
+      if (tag === 'video') {
+        flush();
+        const video = parseNativeVideo(node, base, nativeVideoSeq + 1);
+        if (video) {
+          nativeVideoSeq++;
+          videosMap.set(video.id, video);
+          videoOrder.push(video.id);
+          blocks.push({ type: 'video', id: video.id, preview: video.preview });
+        }
+        return;
+      }
+      if (tag === 'iframe') {
+        const rawSrc = attrs.src || attrs['data-src'] || '';
+        const iframeUrl = imageUrl(rawSrc, base);
+        if (!iframeUrl) return;
+        flush();
+        const fmt = mediaFormatFromUrl(iframeUrl, '');
+        if (fmt) {
+          const vid = `vid_${++nativeVideoSeq}`;
+          const video = { id: vid, url: iframeUrl, format: fmt, preview: '' };
+          videosMap.set(vid, video);
+          videoOrder.push(vid);
+          blocks.push({ type: 'video', id: vid, preview: '', title: attrs.title ? Jmlis.utils.collapseWhitespace(attrs.title) : undefined });
+        } else {
+          blocks.push({ type: 'video', url: iframeUrl, preview: '', title: attrs.title ? Jmlis.utils.collapseWhitespace(attrs.title) : undefined });
+        }
         return;
       }
       if (tag === 'img') {
-        if (!inText && !parentIsRoot && !inFigure) return;
         flush();
         const url = imageFromAttrs(attrs, base);
         if (url) {
@@ -405,25 +466,44 @@
         return;
       }
       const isParagraph = PARAGRAPH_RE.test(tag);
-      const nextInFigure = inFigure || tag === 'figure';
-      if (isParagraph) flush();
+      const isHeading = HEADING_RE.test(tag);
+      const isCaption = tag === 'figcaption';
+      if (isParagraph) {
+        flush();
+        if (isHeading) activeHeading = true;
+        if (isCaption) activeCaption = true;
+      }
       const children = node.c || [];
       for (let i = 0; i < children.length; i++) {
-        walk(children[i], inText || isParagraph, false, nextInFigure);
+        walk(children[i], inText || isParagraph);
         if (ended) break;
       }
-      if (isParagraph) flush();
+      if (isParagraph) {
+        flush();
+        if (isHeading) activeHeading = false;
+        if (isCaption) activeCaption = false;
+      }
     }
 
     const topChildren = rootRaw.c || [];
     for (let i = 0; i < topChildren.length; i++) {
       if (typeof topChildren[i] === 'string') continue;
-      walk(topChildren[i], false, true, false);
+      walk(topChildren[i], false);
       if (ended) break;
     }
 
     const videoList = videoOrder.map((vid) => videosMap.get(vid)).filter(Boolean);
     return { root, blocks, images, videos: videosMap, videoList };
+  }
+
+  function extractCardDate(card) {
+    const dateEl = card.selectFirst('[itemprop="datePublished"], time[datetime], .time, .date, .post-date, .result-date, .meta');
+    if (!dateEl) return '';
+    const attrVal = String(dateEl.attr('content') || dateEl.attr('datetime') || '').trim();
+    if (attrVal) return attrVal;
+    const txt = Jmlis.utils.collapseWhitespace(dateEl.text() || '');
+    const m = /\d{4}[-/]\d{2}[-/]\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?/.exec(txt);
+    return m ? m[0] : '';
   }
 
   function parseCards(doc, base, page, isSearch) {
@@ -442,12 +522,16 @@
           ['x-bg-loader-url', 'z-bg-loader-url', 'z-image-loader-url'].map((k) => imageUrl(img.attr(k), base)).find(Boolean) ||
           '')
         : '';
+      const publishedAt = extractCardDate(card);
+      const isVideoCard = Boolean(card.selectFirst('video, .dplayer, [data-video_id]'));
       items.push({
         id,
         title,
         cover,
-        mediaType: 'comic',
+        mediaType: isVideoCard ? 'video' : 'comic',
         detailLayout: 'article',
+        uploaded: publishedAt || undefined,
+        publishedAt: publishedAt || undefined,
         media: cover ? [{ type: 'image', url: cover, preview: cover }] : [],
       });
     }
@@ -463,6 +547,51 @@
     }
     const hasNext = Boolean(doc.selectFirst('link[rel="next"], .pagination a.next, a[rel="next"]'));
     return { items, page, hasNext };
+  }
+
+  function extractArticleExtras(doc, base, selfId) {
+    const catEl = doc.selectFirst('[itemprop="articleSection"], meta[property="article:section"], .category a[href*="/category/"], a[rel="category tag"], .detail-meta a[href], .post-meta a[href*="/category/"]');
+    const category = catEl
+      ? Jmlis.utils.collapseWhitespace(catEl.attr('content') || catEl.text() || '')
+      : '';
+    const authorEl = doc.selectFirst('[itemprop="author"] [itemprop="name"], [itemprop="author"], .author-name, .post-author, .meta-author, a[rel="author"]');
+    const authorName = authorEl
+      ? Jmlis.utils.collapseWhitespace(authorEl.attr('content') || authorEl.text() || '')
+      : '';
+
+    const series = [];
+    const seenSeries = new Set();
+    for (const node of doc.select('.post-near a[href*="/archives/"]')) {
+      const sid = itemId(node.attr('href'), base);
+      const stitle = Jmlis.utils.collapseWhitespace(node.text() || node.attr('title') || '');
+      if (!sid || sid === selfId || !stitle || seenSeries.has(sid)) continue;
+      seenSeries.add(sid);
+      series.push({ id: sid, title: stitle, mediaType: 'comic', detailLayout: 'article' });
+    }
+
+    const related = [];
+    const seenRel = new Set();
+    for (const node of doc.select('.hot-news-section a[href*="/archives/"]')) {
+      const rid = itemId(node.attr('href'), base);
+      if (!rid || rid === selfId || seenRel.has(rid)) continue;
+      const rTitleNode = node.selectFirst('.title, h2, h3, h4, span');
+      const rTitle = Jmlis.utils.collapseWhitespace(
+        (rTitleNode && rTitleNode.text()) || node.text() || node.attr('title') || ''
+      );
+      if (!rTitle) continue;
+      const rImg = node.selectFirst('[x-bg-loader-url], [z-bg-loader-url], [z-image-loader-url], img');
+      const rCover = rImg ? imageFromNode(rImg, base) : '';
+      seenRel.add(rid);
+      related.push({
+        id: rid,
+        title: rTitle,
+        cover: rCover || undefined,
+        mediaType: 'comic',
+        detailLayout: 'article',
+      });
+    }
+
+    return { category, authorName, series, related };
   }
 
   function normalizeSelectedValues(raw) {
@@ -514,7 +643,7 @@
     apiVersion: 1,
     key: SITE.key,
     name: SITE.name,
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.1.1',
     type: 'mixed',
     mediaTypes: ['comic', 'video'],
@@ -530,7 +659,6 @@
       keyBase64: IMAGE_DECRYPT_KEY_B64,
       ivBase64: IMAGE_DECRYPT_IV_B64,
     },
-    media: { mode: 'native', scope: 'session', origin: SITE.home },
     linkPatterns: [SITE.linkPattern + '/archives/([1-9]\\d{0,14})(?:\\.html|/)(?:[?#]|$)'],
     idPattern: '^([1-9]\\d{0,14})$',
     defaultFeed: 'recommend',
@@ -651,7 +779,11 @@
       }
       const path = `/search/${encodeURIComponent(keyword)}/${page === 1 ? '' : `page/${page}/`}`;
       const { doc, origin } = await fetchDocument(this, path);
-      return parseCards(doc, origin, page, true);
+      const result = parseCards(doc, origin, page, true);
+      if (mediaType === 'comic' || mediaType === 'video') {
+        result.items = result.items.filter((it) => it.mediaType === mediaType);
+      }
+      return result;
     },
 
     async detail(workId) {
@@ -666,7 +798,7 @@
       const tagItems = [];
       const seenPaths = new Set();
       const seenNames = new Set();
-      for (const node of parsed.root.select('.tags a[href*="/tag/"]')) {
+      for (const node of doc.select('.tags a[href*="/tag/"]')) {
         const href = node.attr('href');
         const name = node.text();
         if (!href || !name || name.length > 256 || /[\x00-\x1f\x7f]/.test(name)) continue;
@@ -719,18 +851,31 @@
       const cover = standardCover || parsed.images[0] || firstVideoPreview || '';
       const metaDate = doc.selectFirst('meta[itemprop="datePublished"]');
       const uploaded = metaDate ? String(metaDate.attr('content') || '') : '';
-      const workMediaType = parsed.images.length > 0
-        ? 'comic'
-        : (parsed.videoList.length > 0 ? 'video' : 'comic');
+      const workMediaType = parsed.videoList.length > 0 && (parsed.images.length === 0 || parsed.videoList.length >= parsed.images.length)
+        ? 'video'
+        : 'comic';
 
       const detailBlocks = (cleanedBlocks.length ? cleanedBlocks : parsed.blocks).map((b) => {
-        if (b.type === 'text') return { type: 'text', text: b.text };
-        if (b.type === 'image') return { type: 'image', url: b.url, preview: b.url };
-        return {
+        if (b.type === 'text') {
+          const out = { type: 'text', text: b.text };
+          if (b.heading) out.heading = true;
+          if (b.caption) out.caption = b.caption;
+          return out;
+        }
+        if (b.type === 'image') {
+          const out = { type: 'image', url: b.url, preview: b.url };
+          if (b.caption) out.caption = b.caption;
+          return out;
+        }
+        const out = {
           type: 'video',
           preview: b.preview || cover || undefined,
-          chapterId: `video:${b.id}`,
         };
+        if (b.id) out.chapterId = `video:${b.id}`;
+        else if (b.url) out.url = b.url;
+        if (b.title) out.title = b.title;
+        if (b.caption) out.caption = b.caption;
+        return out;
       });
       const detailMedia = [];
       for (const v of parsed.videoList) {
@@ -743,6 +888,7 @@
       for (const imgUrl of parsed.images) {
         detailMedia.push({ type: 'image', url: imgUrl, preview: imgUrl });
       }
+      const extras = extractArticleExtras(doc, base, id);
 
       const result = {
         id,
@@ -755,6 +901,13 @@
         description,
         uploaded,
         publishedAt: uploaded || undefined,
+        category: extras.category || undefined,
+        authors: extras.authorName ? [extras.authorName] : undefined,
+        author: extras.authorName ? { name: extras.authorName } : undefined,
+        uploader: extras.authorName || undefined,
+        seriesTitle: extras.series.length ? '上下篇' : undefined,
+        series: extras.series.length ? extras.series : undefined,
+        related: extras.related.length ? extras.related : undefined,
         media: detailMedia,
         blocks: detailBlocks,
         tags: tagItems.length ? [{ label: '标签', tags: tagItems }] : [],
@@ -796,7 +949,7 @@
         throw Jmlis.error('UNSUPPORTED', '该媒体暂不支持，请在原站打开');
       }
       const source = {
-        quality: 0,
+        quality: '0',
         label: '原画',
         url: video.url,
         format: video.format,

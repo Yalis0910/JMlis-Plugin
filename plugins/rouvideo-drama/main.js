@@ -9,7 +9,27 @@
     { value: '都市', label: '都市' },
     { value: '熟女', label: '熟女' },
   ];
+  const SORT_OPTIONS = [
+    { value: '', label: '默认' },
+    { value: 'latest', label: '最新' },
+    { value: 'popular', label: '热门' },
+  ];
   const ALLOWED_CATEGORIES = new Set(CATEGORY_OPTIONS.map((v) => v.value));
+  const ALLOWED_SORTS = new Set(SORT_OPTIONS.map((v) => v.value));
+
+  function formatDuration(raw) {
+    const s = String(raw == null ? '' : raw).trim();
+    if (!s) return '';
+    if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(s)) return s;
+    const n = Math.floor(Number(s));
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const h = Math.floor(n / 3600);
+    const m = Math.floor((n % 3600) / 60);
+    const sec = n % 60;
+    const mm = h > 0 ? String(m).padStart(2, '0') : String(m);
+    const ss = String(sec).padStart(2, '0');
+    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
 
   function assertId(value) {
     const id = String(value || '');
@@ -241,7 +261,18 @@
       const cover = absolute(s.coverImageUrl || s.cover || '');
       if (!title || !cover) continue;
       seen.add(id);
-      out.push({ id, title, cover, coverAspect: COVER_ASPECT, url: `${BASE}/s/${id}` });
+      const item = { id, title, cover, coverAspect: COVER_ASPECT, mediaType: 'video' };
+      const tags = Array.isArray(s.tags)
+        ? s.tags.map((t) => String(t || '').trim()).filter(Boolean)
+        : [];
+      if (tags.length) item.tags = tags;
+      const epCount = Number(s.episodeCount || s.totalEpisodes);
+      if (Number.isFinite(epCount) && epCount > 0) item.subtitle = `共${Math.floor(epCount)}集`;
+      const views = Number(s.views != null ? s.views : s.viewCount);
+      if (Number.isFinite(views) && views > 0) item.views = Math.floor(views);
+      const uploaded = String(s.publishedAt || s.createdAt || s.updatedAt || '').trim();
+      if (uploaded) item.uploaded = uploaded;
+      out.push(item);
     }
     return out;
   }
@@ -254,11 +285,11 @@
       const m = /^\/s\/([a-z0-9]+)$/.exec(href);
       const img = a.selectFirst('img');
       const h3 = a.selectFirst('h3');
-      const title = h3 ? h3.text() : '';
+      const title = h3 ? Jmlis.utils.collapseWhitespace(h3.text()) : '';
       const cover = img ? absolute(img.attr('src') || img.attr('data-src')) : '';
-      if (!m || !title || !cover || !/AI短劇/.test(a.text()) || seen.has(m[1])) continue;
+      if (!m || !title || !cover || seen.has(m[1])) continue;
       seen.add(m[1]);
-      out.push({ id: m[1], title, cover, coverAspect: COVER_ASPECT, url: BASE + href });
+      out.push({ id: m[1], title, cover, coverAspect: COVER_ASPECT, mediaType: 'video' });
     }
     return out;
   }
@@ -282,7 +313,7 @@
     apiVersion: 1,
     key: 'rouvideo-drama',
     name: '肉视频短剧',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'aiDrama',
@@ -294,8 +325,7 @@
     linkPatterns: ['rou\\.video/s/([a-z0-9]+)(?:[/?#]|$)'],
     idPattern: '^[a-z0-9]{10,40}$',
     imageHeaders: { Referer: `${BASE}/` },
-    network: { mode: 'native', origin: BASE, vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: BASE },
+    network: { mode: 'native', vpnHint: true },
     defaultFeed: 'recommend',
     layout: 'grid',
     pagination: 'infinite',
@@ -303,7 +333,15 @@
     browseLayout: 'grid',
     feeds: [
       { key: 'recommend', label: '推荐', layout: 'grid', pagination: 'infinite' },
-      { key: 'latest', label: '最新', layout: 'grid', pagination: 'infinite' },
+      {
+        key: 'latest',
+        label: '最新',
+        layout: 'grid',
+        pagination: 'infinite',
+        options: [
+          { key: 'sort', label: '排序', default: '', options: SORT_OPTIONS },
+        ],
+      },
       {
         key: 'category',
         label: '分类',
@@ -316,10 +354,14 @@
             default: 'AI短劇',
             options: CATEGORY_OPTIONS,
           },
+          { key: 'sort', label: '排序', default: '', options: SORT_OPTIONS },
         ],
       },
     ],
     searchHint: '搜索作品名或标签',
+    searchFilters: [
+      { key: 'sort', label: '排序', default: '', options: SORT_OPTIONS },
+    ],
 
     async feed(key, req = {}) {
       const page = parsePage(req.page);
@@ -330,7 +372,12 @@
       if (!['recommend', 'latest', 'category'].includes(key)) {
         throw Jmlis.error('CONFIG', 'AI短剧列表选项无效');
       }
+      const sort = String(options.sort || '');
+      if (!ALLOWED_SORTS.has(sort)) {
+        throw Jmlis.error('CONFIG', 'AI短剧列表选项无效');
+      }
       const params = { tag: 'AI短劇', page };
+      if (sort) params.sort = sort;
       if (key === 'category') {
         const tag = String(options.category || 'AI短劇');
         if (!ALLOWED_CATEGORIES.has(tag)) {
@@ -349,6 +396,10 @@
           for (const field of ['rankedSeries', 'freshSeries', 'heroRanking']) {
             if (Array.isArray(loader[field])) raw = raw.concat(loader[field]);
           }
+          const taggedAi = raw.filter(
+            (s) => s && Array.isArray(s.tags) && s.tags.some((t) => String(t || '').trim() === 'AI短劇')
+          );
+          if (taggedAi.length) raw = taggedAi;
         } else if (Array.isArray(loader.list)) {
           raw = loader.list;
         }
@@ -368,7 +419,7 @@
         key === 'recommend'
           ? main.select('section').find((s) => {
               const h2 = s.selectFirst('h2');
-              return h2 && h2.text() === 'AI短劇';
+              return h2 && Jmlis.utils.collapseWhitespace(h2.text()) === 'AI短劇';
             })
           : main;
       if (!section) throw Jmlis.error('PARSE', 'AI短剧列表解析失败');
@@ -387,11 +438,13 @@
       const keyword = String(req.keyword || '').trim();
       const page = parsePage(req.page);
       if (!keyword) return { items: [], page, totalPages: 0, hasNext: false };
-      const { html, loader } = await fetchPage(this, '/search', {
-        q: keyword,
-        tab: 'series',
-        page,
-      });
+      const sort = String((req.filters && req.filters.sort) || '');
+      if (!ALLOWED_SORTS.has(sort)) {
+        throw Jmlis.error('CONFIG', 'AI短剧列表选项无效');
+      }
+      const params = { q: keyword, tab: 'series', page };
+      if (sort) params.sort = sort;
+      const { html, loader } = await fetchPage(this, '/search', params);
       if (loader && Array.isArray(loader.seriesList)) {
         return { ...loaderPageInfo(loader, page), items: mapSeries(loader.seriesList) };
       }
@@ -415,21 +468,24 @@
         const chapters = [];
         const seen = new Set();
         for (const ep of loader.episodes) {
-          const epId = String((ep && ep.id) || '');
-          const order = Number(ep && ep.episode);
-          if (
-            !/^[a-z0-9]{10,40}$/.test(epId) ||
-            !Number.isSafeInteger(order) ||
-            order < 1 ||
-            seen.has(epId)
-          ) {
-            throw Jmlis.error('PARSE', 'AI短剧详情解析失败');
-          }
+          if (!ep || typeof ep !== 'object') continue;
+          const epId = String(ep.id || '');
+          if (!/^[a-z0-9]{10,40}$/.test(epId) || seen.has(epId)) continue;
           seen.add(epId);
-          chapters.push({ id: epId, title: `第${order}集`, order });
+          const rawOrder = Number(ep.episode);
+          const order = Number.isSafeInteger(rawOrder) && rawOrder > 0 ? rawOrder : Number.MAX_SAFE_INTEGER;
+          const rawTitle = String(ep.title || ep.name || '').trim();
+          const epTitle = rawTitle || (order !== Number.MAX_SAFE_INTEGER ? `第${order}集` : '番外');
+          const chapter = { id: epId, title: epTitle, mediaType: 'video', order };
+          const dur = formatDuration(ep.duration);
+          if (dur) chapter.duration = dur;
+          const epCover = absolute(ep.coverImageUrl || ep.cover || ep.thumbnail || '');
+          if (epCover) chapter.cover = epCover;
+          if (ep.locked || ep.isLocked || ep.isVip) chapter.locked = true;
+          chapters.push(chapter);
         }
         chapters.sort((a, b) => a.order - b.order);
-        if (!chapters.length || chapters.some((c, i) => c.order !== i + 1)) {
+        if (!chapters.length) {
           throw Jmlis.error('PARSE', 'AI短剧详情解析失败');
         }
         if (title && cover) {
@@ -440,43 +496,80 @@
                 .filter(Boolean)
             ),
           ].map((name) => ({ name, keyword: name }));
-          return {
+          const rawAuthor = String(s.author || s.creator || s.studio || s.uploader || '').trim();
+          const authors = rawAuthor ? [rawAuthor] : [];
+          const views = Number(s.views != null ? s.views : s.viewCount);
+          const likesNum = Number(s.likes != null ? s.likes : s.likeCount);
+          const bookmarks = Number(s.bookmarks != null ? s.bookmarks : s.collectCount);
+          const stats = {};
+          if (Number.isFinite(views) && views > 0) stats.views = Math.floor(views);
+          if (Number.isFinite(likesNum) && likesNum > 0) stats.likes = Math.floor(likesNum);
+          if (Number.isFinite(bookmarks) && bookmarks > 0) stats.bookmarks = Math.floor(bookmarks);
+          const uploaded = String(s.publishedAt || s.createdAt || s.updatedAt || '').trim();
+          const relatedRaw = []
+            .concat(Array.isArray(loader.related) ? loader.related : [])
+            .concat(Array.isArray(loader.relatedSeries) ? loader.relatedSeries : [])
+            .concat(Array.isArray(loader.recommendations) ? loader.recommendations : []);
+          const related = mapSeries(relatedRaw).filter((item) => item.id !== id);
+          const detail = {
             id,
             title,
             url: `${BASE}/s/${id}`,
             cover,
             coverAspect: COVER_ASPECT,
             description: String(s.description || ''),
+            authors,
+            authorSearch: authors.length ? { keyword: authors[0] } : null,
+            mediaType: 'video',
             tags: tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [],
-            chapters: chapters.map(({ id: cid, title: ctitle }) => ({ id: cid, title: ctitle })),
+            chapters: chapters.map(({ order: _o, ...rest }) => rest),
+            related,
           };
+          if (uploaded) detail.uploaded = uploaded;
+          if (stats.views) detail.views = stats.views;
+          if (stats.likes) detail.likes = String(stats.likes);
+          if (Object.keys(stats).length) detail.stats = stats;
+          return detail;
         }
       }
       const doc = await Jmlis.html.parse(html);
       const h1 = doc.selectFirst('h1');
-      const title = h1 ? h1.text() : '';
+      const title = h1 ? Jmlis.utils.collapseWhitespace(h1.text()) : '';
       const ogImage = doc.selectFirst('meta[property="og:image"]');
       const cover = ogImage ? absolute(ogImage.attr('content')) : '';
       if (!title || !cover) throw Jmlis.error('PARSE', 'AI短剧详情解析失败');
-      const grid = doc.select('main section').find((s) => {
+      const main = doc.selectFirst('main') || doc;
+      const grid = main.select('section').find((s) => {
         const h2 = s.selectFirst('h2');
-        return h2 && h2.text() === '選集';
-      });
-      if (!grid) throw Jmlis.error('PARSE', 'AI短剧详情解析失败');
+        return h2 && Jmlis.utils.collapseWhitespace(h2.text()) === '選集';
+      }) || main;
       const chapters = [];
       const seen = new Set();
       for (const a of grid.select('a[href^="/v/"]')) {
         const m = /^\/v\/([a-z0-9]{10,40})$/.exec(a.attr('href') || '');
-        const match = /^第\s*(\d+)\s*集/.exec(a.text());
-        if (!m || !match || seen.has(m[1])) {
-          throw Jmlis.error('PARSE', 'AI短剧详情解析失败');
-        }
+        if (!m || seen.has(m[1])) continue;
         seen.add(m[1]);
-        chapters.push({ id: m[1], title: match[0], order: Number(match[1]) });
+        const text = Jmlis.utils.collapseWhitespace(a.text());
+        const match = /第\s*(\d+)\s*集/.exec(text);
+        const order = match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
+        chapters.push({
+          id: m[1],
+          title: text || (match ? match[0] : '番外'),
+          mediaType: 'video',
+          order,
+        });
       }
       chapters.sort((a, b) => a.order - b.order);
-      if (!chapters.length || chapters.some((c, i) => c.order !== i + 1)) {
+      if (!chapters.length) {
         throw Jmlis.error('PARSE', 'AI短剧详情解析失败');
+      }
+      const seenTags = new Set();
+      const tagItems = [];
+      for (const a of main.select('a[href*="/series?tag="], a[href*="/tag/"]')) {
+        const name = Jmlis.utils.collapseWhitespace(a.text());
+        if (!name || seenTags.has(name)) continue;
+        seenTags.add(name);
+        tagItems.push({ name, keyword: name });
       }
       const metaDesc = doc.selectFirst('meta[name="description"]');
       return {
@@ -486,7 +579,11 @@
         cover,
         coverAspect: COVER_ASPECT,
         description: metaDesc ? metaDesc.attr('content') || '' : '',
-        chapters: chapters.map(({ id: cid, title: ctitle }) => ({ id: cid, title: ctitle })),
+        authors: [],
+        mediaType: 'video',
+        tags: tagItems.length ? [{ namespace: 'tag', label: '标签', tags: tagItems }] : [],
+        chapters: chapters.map(({ order: _o, ...rest }) => rest),
+        related: parseCards(main).filter((item) => item.id !== id),
       };
     },
 

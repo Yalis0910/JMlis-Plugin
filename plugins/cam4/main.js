@@ -12,6 +12,7 @@
   ];
   const TRENDING_QUERY =
     'query getTrendingCamsData($input: BroadcastsInput) { broadcasts(input: $input) {total items {id username showType viewers preview {src poster}}} }';
+  const roomCache = Jmlis.utils.lruMap(200);
 
   function isPrivateOrLocalHost(hostname) {
     const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
@@ -40,9 +41,19 @@
 
   function buildItem(row) {
     const id = String((row && row.username) || '');
-    if (!ID_RE.test(id) || !row || row.showType !== 'PUBLIC_SHOW') return null;
-    const cover = String((row.preview && row.preview.poster) || '');
-    return {
+    if (!ID_RE.test(id) || !row) return null;
+    const coverUrl = publicHttpsUrl(row.preview && row.preview.poster, BASE);
+    const cover = coverUrl ? coverUrl.href : '';
+    const isLocked = Boolean(row.showType && row.showType !== 'PUBLIC_SHOW');
+    const viewers = Number(row.viewers);
+    const cached = {
+      cover,
+      views: Number.isFinite(viewers) && viewers > 0 ? Math.floor(viewers) : 0,
+      locked: isLocked,
+      at: Date.now(),
+    };
+    roomCache.set(id.toLowerCase(), cached);
+    const out = {
       id,
       title: id,
       cover,
@@ -50,7 +61,15 @@
       url: `${BASE}/${id}`,
       mediaType: 'video',
       chapters: null,
+      isLive: true,
+      author: { name: id, handle: '@' + id, search: { keyword: id } },
     };
+    if (isLocked) out.locked = true;
+    if (cached.views > 0) {
+      out.views = cached.views;
+      out.stats = { views: cached.views };
+    }
+    return out;
   }
 
   async function fetchList(ctx, page = 1, gender = 'female') {
@@ -128,7 +147,7 @@
     apiVersion: 1,
     key: 'cam4',
     name: 'CAM4',
-    version: '1.1.0',
+    version: '1.1.2',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'live',
@@ -137,10 +156,12 @@
     description: '公开直播间',
     homepage: `${BASE}/`,
     domains: ['cam4.com'],
-    network: { mode: 'native', origin: BASE, vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: BASE },
+    network: { mode: 'native', vpnHint: true },
     imageHeaders: { Referer: `${BASE}/` },
     idPattern: '^[A-Za-z0-9_]{1,80}$',
+    linkPatterns: [
+      'cam4\\.com/(?!(?:female|male|transgender|couple|login|signup|graph|rest|directory|tags|about|terms|privacy)(?:[/?#]|$))([A-Za-z0-9_]{1,80})(?:[/?#]|$)',
+    ],
     defaultFeed: 'popular',
     layout: 'grid',
     pagination: 'infinite',
@@ -168,23 +189,25 @@
       if (req.scope !== 'feed' || req.feed !== 'popular' || req.filter !== 'gender') {
         throw Jmlis.error('CONFIG', '筛选参数无效');
       }
-      const res = this.http.ensureOk(await this.http.get(`${BASE}/`, { timeout: 20000 }));
-      const doc = await Jmlis.html.parse(String(res.body || ''));
-      const values = new Map();
-      for (const a of doc.select('a[href]')) {
-        const href = a.attr('href');
-        if (!href) continue;
-        const u = Jmlis.url.parse(href, BASE);
-        if (!u || u.origin !== BASE) continue;
-        const m = GENDER_PATH_RE.exec(u.pathname);
-        if (!m) continue;
-        const label = Jmlis.utils.collapseWhitespace(a.text());
-        if (label) values.set(m[1], label);
-      }
-      if (values.size < 2) {
-        throw Jmlis.error('PARSE', '分类列表解析失败');
-      }
-      return [...values.entries()].map(([value, label]) => ({ value, label }));
+      try {
+        const res = this.http.ensureOk(await this.http.get(`${BASE}/`, { timeout: 20000 }));
+        const doc = await Jmlis.html.parse(String(res.body || ''));
+        const values = new Map();
+        for (const a of doc.select('a[href]')) {
+          const href = a.attr('href');
+          if (!href) continue;
+          const u = Jmlis.url.parse(href, BASE);
+          if (!u || u.origin !== BASE) continue;
+          const m = GENDER_PATH_RE.exec(u.pathname);
+          if (!m) continue;
+          const label = Jmlis.utils.collapseWhitespace(a.text());
+          if (label) values.set(m[1], label);
+        }
+        if (values.size >= 2) {
+          return [...values.entries()].map(([value, label]) => ({ value, label }));
+        }
+      } catch (_) {}
+      return DEFAULT_GENDER_OPTIONS;
     },
 
     async feed(key, req = {}) {
@@ -196,35 +219,105 @@
 
     async detail(value) {
       const id = validId(value);
-      const d = await fetchStreamInfo(this, id, false);
-      const media = publicHttpsUrl(d && (d.cdnURL || d.edgeURL), BASE);
-      if (!media) throw Jmlis.error('UNSUPPORTED', '直播间暂无可用播放地址');
-      return {
+      const cached = roomCache.get(id.toLowerCase()) || null;
+      const freshCache = cached && Date.now() - Number(cached.at || 0) < 10 * 60 * 1000 ? cached : null;
+      let d = null;
+      let fetchErr = null;
+      try {
+        d = await fetchStreamInfo(this, id, false);
+      } catch (err) {
+        fetchErr = err;
+      }
+      const cdn = d ? publicHttpsUrl(d.cdnURL, BASE) : null;
+      const edge = d ? publicHttpsUrl(d.edgeURL, BASE) : null;
+      const hasMedia = Boolean(cdn || edge);
+      if (!hasMedia && !freshCache) {
+        if (fetchErr) throw fetchErr;
+        throw Jmlis.error('UNSUPPORTED', '直播间暂无可用播放地址');
+      }
+      const coverUrl = publicHttpsUrl(
+        (d && (d.previewImage || d.thumbnail || d.poster || d.snapshot)) || (freshCache && freshCache.cover) || '',
+        BASE
+      );
+      const viewersRaw = d && d.viewers != null ? d.viewers : (freshCache && freshCache.views);
+      const viewers = Number(viewersRaw);
+      const tags = [];
+      const seenTags = new Set();
+      const addTag = (val) => {
+        const t = String(val || '').trim();
+        if (!t) return;
+        const key = t.toLowerCase();
+        if (seenTags.has(key)) return;
+        seenTags.add(key);
+        tags.push(t);
+      };
+      if (d) {
+        if (Array.isArray(d.tags)) {
+          for (const t of d.tags) addTag(typeof t === 'string' ? t : (t && t.name));
+        }
+        if (Array.isArray(d.languages)) {
+          for (const l of d.languages) addTag(typeof l === 'string' ? l : (l && l.name));
+        }
+        if (typeof d.country === 'string') addTag(d.country);
+      }
+      const isLocked = Boolean((freshCache && freshCache.locked) || (d && d.showType && d.showType !== 'PUBLIC_SHOW') || (!hasMedia && d));
+      const detail = {
         id,
         title: id,
         url: `${BASE}/${id}`,
-        cover: '',
-        description: '',
-        tags: [],
+        cover: coverUrl ? coverUrl.href : '',
+        coverAspect: 16 / 9,
+        description: d && typeof d.status === 'string' ? d.status : '',
+        tags,
         chapters: null,
         mediaType: 'video',
+        isLive: true,
+        author: { name: id, handle: '@' + id, search: { keyword: id } },
       };
+      if (isLocked) detail.locked = true;
+      if (Number.isFinite(viewers) && viewers > 0) {
+        detail.views = Math.floor(viewers);
+        detail.stats = { views: Math.floor(viewers) };
+      }
+      return detail;
     },
 
     async videos(value) {
       const id = validId(value);
       const d = await fetchStreamInfo(this, id, true);
-      const media = publicHttpsUrl(d && (d.cdnURL || d.edgeURL), BASE);
-      if (!media) throw Jmlis.error('UNSUPPORTED', '直播间暂无可用播放地址');
-      return [
-        {
-          url: media.href,
+      const cdn = d ? publicHttpsUrl(d.cdnURL, BASE) : null;
+      const edge = d ? publicHttpsUrl(d.edgeURL, BASE) : null;
+      const sources = [];
+      const seen = new Set();
+      if (cdn && !seen.has(cdn.href)) {
+        seen.add(cdn.href);
+        sources.push({
+          url: cdn.href,
+          quality: 'live',
           format: 'hls',
-          label: '直播',
+          label: '主线路 (CDN)',
           preferred: true,
           headers: { Referer: `${BASE}/` },
-        },
-      ];
+        });
+      }
+      if (edge && !seen.has(edge.href)) {
+        seen.add(edge.href);
+        sources.push({
+          url: edge.href,
+          quality: 'live',
+          format: 'hls',
+          label: sources.length ? '备用线路 (Edge)' : '直播 (Edge)',
+          preferred: sources.length === 0,
+          headers: { Referer: `${BASE}/` },
+        });
+      }
+      if (!sources.length) {
+        if (d && d.showType && d.showType !== 'PUBLIC_SHOW') {
+          throw Jmlis.error('LOGIN_REQUIRED', '该直播间为非公开或付费房间');
+        }
+        throw Jmlis.error('UNSUPPORTED', '直播间暂无可用播放地址');
+      }
+      return sources;
     },
   });
 })();

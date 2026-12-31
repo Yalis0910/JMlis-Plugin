@@ -86,6 +86,26 @@
     return Jmlis.html.parse(res.body);
   }
 
+  function qualityRank(q) {
+    const s = String(q == null ? '' : q).toLowerCase();
+    const m = /(\d+)/.exec(s);
+    if (m) return Number(m[1]);
+    if (s === 'auto' || s === 'hls') return 1;
+    return 0;
+  }
+
+  function formatDuration(sec, fallbackMin) {
+    const total = Math.floor(Number(sec));
+    if (Number.isFinite(total) && total > 0) {
+      const h = Math.floor(total / 3600);
+      const m = Math.floor((total % 3600) / 60);
+      const s = total % 60;
+      const pad = (n) => String(n).padStart(2, '0');
+      return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+    }
+    return String(fallbackMin || '').trim();
+  }
+
   function mapApiItem(v) {
     if (!v || typeof v !== 'object') return null;
     const rawId = String(v.id == null ? '' : v.id).trim();
@@ -99,20 +119,31 @@
     const h = Number(thumb && thumb.height);
     const coverAspect = w > 0 && h > 0 ? w / h : 16 / 9;
     const rawUrl = String(v.url || `${BASE}/video-${rawId}/`);
-    return {
+    const item = {
       id: rawId,
       title,
       cover,
       coverAspect,
-      duration: String(v.length_min || '').trim(),
+      duration: formatDuration(v.length_sec, v.length_min),
       url: safeHttps(rawUrl) || `${BASE}/video-${rawId}/`,
     };
+    const views = Number(v.views);
+    if (v.views != null && v.views !== '' && Number.isFinite(views) && views >= 0) {
+      item.views = Math.floor(views);
+    }
+    if (v.rate != null && String(v.rate).trim() !== '') {
+      item.likes = String(v.rate).trim();
+    }
+    if (v.added != null && String(v.added).trim() !== '') {
+      item.uploaded = String(v.added).trim();
+    }
+    return item;
   }
 
   async function listing(http, req, keyword) {
     const r = req && typeof req === 'object' ? req : {};
     const page = Math.max(1, Math.floor(Number(r.page) || 1));
-    const sourceOpts = keyword === undefined ? (r.options || {}) : (r.filters || {});
+    const sourceOpts = keyword === undefined ? (r.options || {}) : (r.filters || r.options || {});
     const order = String(sourceOpts.sort || 'top-weekly');
     if (!VALID_SORTS.includes(order)) {
       throw Jmlis.error('CONFIG', '筛选参数无效');
@@ -131,18 +162,28 @@
     const items = rows.map(mapApiItem).filter(Boolean);
     const totalCount = data.total_count == null ? NaN : Math.ceil(Number(data.total_count) / PAGE_SIZE);
     const totalPages = Number(data.total_pages !== undefined ? data.total_pages : totalCount);
-    const hasNext = Number.isSafeInteger(totalPages) && totalPages >= 0
-      ? page < totalPages
+    const validTotalPages = Number.isSafeInteger(totalPages) && totalPages >= 0 ? totalPages : undefined;
+    const hasNext = validTotalPages !== undefined
+      ? page < validTotalPages
       : rows.length >= PAGE_SIZE;
-    return { items, page, hasNext };
+    const result = { items, page, hasNext };
+    if (validTotalPages !== undefined) result.totalPages = validTotalPages;
+    return result;
   }
 
   async function categoryFeed(http, req) {
     const r = req && typeof req === 'object' ? req : {};
     const slug = String((r.options && r.options.category) || 'all');
+    const sort = String((r.options && r.options.sort) || 'top-weekly');
     const page = Math.max(1, Math.floor(Number(r.page) || 1));
-    if (!/^[a-z0-9-]{1,100}$/.test(slug)) {
+    if (!/^[a-z0-9-]{1,100}$/.test(slug) || !VALID_SORTS.includes(sort)) {
       throw Jmlis.error('CONFIG', '筛选参数无效');
+    }
+    if (slug === 'all') {
+      return listing(http, Object.assign({}, r, { options: { sort } }));
+    }
+    if (sort !== 'top-weekly') {
+      return listing(http, Object.assign({}, r, { options: { sort } }), slug.replace(/-/g, ' '));
     }
     const path = `/cat/${slug}/${page > 1 ? `${page}/` : ''}`;
     const doc = await htmlGet(http, path);
@@ -222,18 +263,18 @@
     apiVersion: 1,
     key: 'eporner',
     name: 'Eporner',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'adult',
     language: 'en',
     color: '#e84b39',
-    description: '成人视频目录、搜索与多清晰度 MP4',
+    description: '成人视频目录、搜索与多清晰度播放',
     homepage: `${BASE}/`,
     domains: ['eporner.com'],
     network: { mode: 'native', vpnHint: true },
-    media: { mode: 'native', origin: BASE },
     imageHeaders: { Referer: `${BASE}/` },
+    linkPatterns: ['eporner\\.com/video-([A-Za-z0-9]{1,32})(?:/|[?#]|$)'],
     idPattern: '^[A-Za-z0-9]{1,32}$',
     defaultFeed: 'recommended',
     searchHint: '搜索作品名或标签',
@@ -250,6 +291,7 @@
         pagination: 'paged',
         options: [
           { key: 'category', label: '分类', default: 'all', dynamic: true, options: [] },
+          { key: 'sort', label: '排序', default: 'top-weekly', options: SORT_OPTIONS },
         ],
       },
     ],
@@ -320,11 +362,17 @@
         .map((x) => x.trim())
         .filter(Boolean)
         .map((name) => ({ name, keyword: name }));
-      return Object.assign({}, item, {
+      const stats = {};
+      if (item.views !== undefined) stats.views = item.views;
+      if (item.likes !== undefined) stats.likes = item.likes;
+      const detailObj = Object.assign({}, item, {
         description: String((v && v.description) || ''),
         tags,
         chapters: null,
+        singleChapterId: id,
       });
+      if (Object.keys(stats).length) detailObj.stats = stats;
+      return detailObj;
     },
 
     async comments(value, req = {}) {
@@ -445,25 +493,48 @@
         throw Jmlis.error('HTTP', 'Eporner 媒体请求失败', { statusCode: res.status });
       }
       const mediaData = parseJsonBody(res, 'Eporner 返回的媒体无效');
-      const sourceMap = (mediaData && mediaData.sources && (mediaData.sources.mp4 || mediaData.sources)) || {};
+      const sources = (mediaData && mediaData.sources) || {};
       const out = [];
-      for (const [label, entry] of Object.entries(sourceMap)) {
-        const rawSrc = typeof entry === 'string' ? entry : (entry && entry.src);
+      const seen = new Set();
+      const pushSource = (label, entry, format) => {
+        const rawSrc = typeof entry === 'string' ? entry : (entry && (entry.src || entry.url));
         const url = safeHttps(rawSrc);
-        if (!url) continue;
+        if (!url || seen.has(url)) return;
+        seen.add(url);
         const qm = /^(\d+)/.exec(String(label || '').trim());
-        const quality = qm ? Number(qm[1]) : 0;
+        const qNum = qm ? Number(qm[1]) : 0;
         out.push({
           url,
-          format: 'mp4',
-          label: quality ? `${quality}P` : label,
-          quality,
+          format,
+          label: qNum ? `${qNum}P` : (format === 'hls' ? 'HLS' : String(label || 'MP4')),
+          quality: qNum ? `${qNum}p` : 'auto',
           headers: { Referer: `${BASE}/` },
         });
+      };
+      const mp4Map = sources.mp4 && typeof sources.mp4 === 'object' ? sources.mp4 : null;
+      if (mp4Map) {
+        for (const [label, entry] of Object.entries(mp4Map)) {
+          pushSource(label, entry, 'mp4');
+        }
       }
-      out.sort((a, b) => b.quality - a.quality);
+      const hlsSources = sources.hls;
+      if (typeof hlsSources === 'string') {
+        pushSource('auto', hlsSources, 'hls');
+      } else if (hlsSources && typeof hlsSources === 'object') {
+        for (const [label, entry] of Object.entries(hlsSources)) {
+          pushSource(label, entry, 'hls');
+        }
+      }
+      if (!mp4Map && !hlsSources && typeof sources === 'object') {
+        for (const [label, entry] of Object.entries(sources)) {
+          const rawSrc = typeof entry === 'string' ? entry : (entry && (entry.src || entry.url));
+          const isHls = /\.m3u8(?:[?#]|$)/i.test(String(rawSrc || ''));
+          pushSource(label, entry, isHls ? 'hls' : 'mp4');
+        }
+      }
+      out.sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
       if (!out.length) {
-        throw Jmlis.error('UNSUPPORTED', '此视频没有可用的 MP4');
+        throw Jmlis.error('UNSUPPORTED', '此视频没有可用的播放地址');
       }
       out[0].preferred = true;
       return out;

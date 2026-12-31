@@ -18,13 +18,136 @@
     return id;
   }
 
+  function isIpHost(host) {
+    const h = String(host || '').toLowerCase();
+    if (!h) return true;
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) return true;
+    if (h.indexOf(':') >= 0 || /^\[.*\]$/.test(h)) return true;
+    return false;
+  }
+
   function siteUrl(v) {
     if (typeof v !== 'string' || !v.trim()) return null;
     const u = Jmlis.url.parse(v.trim(), BASE + '/');
     if (!u) return null;
     if (u.protocol !== 'https:') return null;
+    if (u.port && u.port !== '443') return null;
+    if (isIpHost(u.hostname)) return null;
     if (u.hostname !== 'gelbooru.com' && !u.hostname.endsWith('.gelbooru.com')) return null;
     return u;
+  }
+
+  function safeHttpsUrl(v, baseUrl) {
+    if (typeof v !== 'string' || !v.trim()) return '';
+    const u = Jmlis.url.parse(v.trim(), baseUrl || BASE + '/');
+    if (!u || u.protocol !== 'https:') return '';
+    if (u.port && u.port !== '443') return '';
+    if (isIpHost(u.hostname)) return '';
+    return u.href;
+  }
+
+  const TAG_NAMESPACE_MAP = [
+    ['artist', '画师', 'tag-type-artist'],
+    ['copyright', '作品', 'tag-type-copyright'],
+    ['character', '角色', 'tag-type-character'],
+    ['metadata', '元数据', 'tag-type-metadata'],
+    ['tag', '标签', 'tag-type-general'],
+  ];
+
+  function parseTagSidebar(doc) {
+    const root = doc.selectFirst('#tag-sidebar, .tag-list');
+    const groups = { artist: [], copyright: [], character: [], metadata: [], tag: [] };
+    const seen = new Set();
+    const statLines = [];
+    let uploaded = '';
+    let score = null;
+    let source = '';
+
+    if (root) {
+      for (const li of root.select('li')) {
+        const cls = String(li.attr('class') || '');
+        let ns = null;
+        for (const [key, , clsName] of TAG_NAMESPACE_MAP) {
+          if (new RegExp('\\b' + clsName + '\\b').test(cls)) {
+            ns = key;
+            break;
+          }
+        }
+        if (ns) {
+          const links = li.select('a[href]');
+          let tagLink = null;
+          for (const a of links) {
+            const href = String(a.attr('href') || '');
+            const text = Jmlis.utils.collapseWhitespace(a.text());
+            if (!text || text === '?' || text === '+' || text === '-') continue;
+            if (/tags=/.test(href)) {
+              tagLink = a;
+              break;
+            }
+          }
+          if (!tagLink) continue;
+          const label = Jmlis.utils.collapseWhitespace(tagLink.text());
+          let keyword = '';
+          const hrefUrl = Jmlis.url.parse(String(tagLink.attr('href') || ''), BASE + '/');
+          if (hrefUrl && hrefUrl.searchParams.get('tags')) {
+            keyword = String(hrefUrl.searchParams.get('tags')).trim();
+          }
+          if (!keyword) keyword = label.replace(/\s+/g, '_');
+          const dedup = ns + ':' + keyword;
+          if (!seen.has(dedup)) {
+            seen.add(dedup);
+            groups[ns].push({ name: label, keyword });
+          }
+          continue;
+        }
+        const text = Jmlis.utils.collapseWhitespace(li.text());
+        if (!text) continue;
+        const postedM = /^Posted:\s*(.+)$/i.exec(text);
+        if (postedM && !uploaded) {
+          uploaded = postedM[1].trim();
+          statLines.push(text);
+          continue;
+        }
+        const scoreM = /^Score:\s*(-?\d+)/i.exec(text);
+        if (scoreM && score === null) {
+          score = Number(scoreM[1]);
+          statLines.push(text);
+          continue;
+        }
+        const sourceM = /^Source:\s*(.+)$/i.exec(text);
+        if (sourceM) {
+          const a = li.selectFirst('a[href]');
+          source = a ? String(a.attr('href') || sourceM[1]).trim() : sourceM[1].trim();
+          statLines.push('Source: ' + source);
+          continue;
+        }
+        if (/^(?:Size|Rating|Id|Uploader):/i.test(text)) {
+          statLines.push(text);
+        }
+      }
+    }
+
+    const tags = [];
+    for (const [ns, label] of TAG_NAMESPACE_MAP) {
+      if (groups[ns].length) {
+        tags.push({ namespace: ns, label, tags: groups[ns] });
+      }
+    }
+    const authors = groups.artist.map((t) => t.name);
+    const authorSearch = groups.artist.length ? { keyword: groups.artist[0].keyword } : undefined;
+    return { tags, authors, authorSearch, uploaded, score, description: statLines.join('\n') };
+  }
+
+  function extractCommentDate(bodyNode) {
+    if (!bodyNode || typeof bodyNode === 'string') return '';
+    const infoNode = findFirstNodeInAst(bodyNode, (n) => hasClass(n, 'info'));
+    const infoText = infoNode ? Jmlis.utils.collapseWhitespace(astText(infoNode)) : '';
+    const mInfo = /(\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?)/.exec(infoText);
+    if (mInfo) return mInfo[1];
+    const fullText = Jmlis.utils.collapseWhitespace(astText(bodyNode));
+    const mFull = /Posted on\s+(\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?)/i.exec(fullText);
+    if (mFull) return mFull[1];
+    return '';
   }
 
   function absUrl(v, baseUrl) {
@@ -180,17 +303,21 @@
     apiVersion: 1,
     key: 'gelbooru',
     name: 'Gelbooru',
-    version: '1.1.0',
-    minAppVersion: '3.0.0',
-    type: 'comic',
+    version: '1.1.1',
+    minAppVersion: '3.1.1',
+    type: 'mixed',
+    mediaTypes: ['comic', 'video'],
     category: 'illustration',
     language: 'en',
     color: '#657b83',
-    description: '成人美图画廊，支持评分排序、搜索与原图',
+    description: '成人美图与短视频画廊，支持评分排序、标签分组、搜索与原图/视频',
     homepage: BASE + '/',
     domains: ['gelbooru.com'],
     network: { mode: 'native', vpnHint: true },
     imageHeaders: { Referer: BASE + '/' },
+    linkPatterns: [
+      'gelbooru\\.com/index\\.php\\?[^#]*?page=post[^#]*?s=view[^#]*?id=(\\d+)',
+    ],
     idPattern: '^\\d{1,12}$',
     defaultFeed: 'popular',
     layout: 'masonry',
@@ -215,6 +342,16 @@
               { value: 'date', label: '最新' },
             ],
           },
+        ],
+      },
+      {
+        key: 'latest',
+        label: '最新',
+        layout: 'masonry',
+        pagination: 'infinite',
+        detailLayout: 'gallery',
+        options: [
+          { key: 'rating', label: '站点分级', default: '', options: ratingValues },
         ],
       },
     ],
@@ -314,8 +451,11 @@
     },
 
     async feed(key, req = {}) {
-      if (key !== 'popular') throw Jmlis.error('CONFIG', '未知列表');
-      const { doc, page } = await this.fetchPage(req);
+      if (key !== 'popular' && key !== 'latest') throw Jmlis.error('CONFIG', '未知列表');
+      const feedReq = key === 'latest'
+        ? { ...req, options: { ...(req.options || {}), sort: 'date' } }
+        : req;
+      const { doc, page } = await this.fetchPage(feedReq);
       const items = this.cards(doc);
       const hasNext = this.more(doc, page, items.length);
       return { items, page, hasNext, ...(hasNext ? { cursor: String(page + 1) } : {}) };
@@ -347,12 +487,24 @@
       return result;
     },
 
-    async detail(value) {
+    _ensureCache() {
+      if (!this._detailCache) this._detailCache = Jmlis.utils.lruMap(20);
+      return this._detailCache;
+    },
+
+    async _loadDetail(value) {
       const id = validId(value);
+      const cache = this._ensureCache();
+      const cached = cache.get(id);
+      if (cached && Date.now() - cached.at < 60 * 1000) {
+        return cached;
+      }
+
       const u = BASE + '/index.php?page=post&s=view&id=' + id;
       const r = this.http.ensureOk(await this.http.get(u));
       const doc = await Jmlis.html.parse(r.body);
       const image = doc.selectFirst('#image');
+      const videoSource = doc.selectFirst('video source[src], video[src]');
       let original = '';
       for (const a of doc.select('a[href]')) {
         if (/original image/i.test(a.text())) {
@@ -360,28 +512,98 @@
           break;
         }
       }
+      const origUrl = siteUrl(original);
+      const videoSrcUrl = videoSource ? (siteUrl(videoSource.attr('src')) || safeHttpsUrl(videoSource.attr('src'), u)) : '';
+      const videoUrlStr = typeof videoSrcUrl === 'string' ? videoSrcUrl : (videoSrcUrl ? videoSrcUrl.href : '');
+      const origIsVideo = origUrl && /\.(?:mp4|webm)(?:[?#]|$)/i.test(origUrl.pathname);
+      const finalVideoUrl = videoUrlStr || (origIsVideo ? origUrl.href : '');
+      const isVideo = Boolean(finalVideoUrl);
+      const videoFormat = /\.webm(?:[?#]|$)/i.test(finalVideoUrl) ? 'webm' : 'mp4';
+
+      const videoEl = doc.selectFirst('video');
+      const ogImg = doc.selectFirst('meta[property="og:image"]');
+      const coverUrl =
+        (image ? (siteUrl(image.attr('src')) || siteUrl(image.attr('data-src'))) : null) ||
+        (!origIsVideo ? origUrl : null) ||
+        (videoEl ? siteUrl(videoEl.attr('poster')) : null) ||
+        (ogImg ? siteUrl(ogImg.attr('content')) : null);
+
       const titleEl = doc.selectFirst('title');
       const pageTitle = titleEl ? titleEl.text() : '';
-      const title = pageTitle.split(' - Image View')[0].trim() || (image ? image.text() : '') || ('Gelbooru #' + id);
-      const cover = siteUrl(original) || siteUrl(image ? image.attr('src') : '') || siteUrl(image ? image.attr('data-src') : '');
-      if (!cover) throw Jmlis.error('NOT_FOUND', '图片不存在');
-      const tagBox = doc.selectFirst('#tag-sidebar, .tag-list');
-      const description = tagBox ? tagBox.text() : '';
-      return {
+      const title = pageTitle.split(' - Image View')[0].split(' - Video View')[0].trim() ||
+        (image ? image.attr('alt') : '') ||
+        ('Gelbooru #' + id);
+
+      if (!coverUrl && !isVideo) throw Jmlis.error('NOT_FOUND', '图片不存在');
+
+      const meta = parseTagSidebar(doc);
+      const scoreSpan = doc.selectFirst('#psc' + id);
+      const scoreVal = meta.score !== null
+        ? meta.score
+        : (scoreSpan ? Number(Jmlis.utils.collapseWhitespace(scoreSpan.text())) : NaN);
+      const hasScore = Number.isFinite(scoreVal);
+
+      const detail = {
         id,
         title,
-        cover: cover.href,
+        mediaType: isVideo ? 'video' : 'comic',
+        cover: coverUrl ? coverUrl.href : '',
         url: u,
-        pages: 1,
-        description,
-        tags: [],
-        chapters: [{ id: '_', title: '原图', count: 1 }],
+        pages: isVideo ? undefined : 1,
+        authors: meta.authors,
+        author: meta.authors.length
+          ? { name: meta.authors[0], search: meta.authorSearch }
+          : undefined,
+        authorSearch: meta.authorSearch,
+        uploaded: meta.uploaded || undefined,
+        likes: hasScore ? String(scoreVal) : undefined,
+        stats: hasScore ? { likes: scoreVal } : undefined,
+        description: meta.description,
+        tags: meta.tags,
+        singleChapterId: '_',
+        chapters: [{ id: '_', title: isVideo ? '视频' : '原图', mediaType: isVideo ? 'video' : 'comic' }],
       };
+
+      const entry = {
+        at: Date.now(),
+        detail,
+        originalUrl: (!origIsVideo && origUrl) ? origUrl.href : (coverUrl ? coverUrl.href : ''),
+        videoUrl: finalVideoUrl,
+        videoFormat,
+        isVideo,
+      };
+      cache.set(id, entry);
+      return entry;
+    },
+
+    async detail(value) {
+      return (await this._loadDetail(value)).detail;
     },
 
     async chapter(value) {
-      const d = await this.detail(value);
-      return { pages: [{ url: d.cover, width: undefined, height: undefined }] };
+      const entry = await this._loadDetail(value);
+      if (entry.isVideo) {
+        if (!entry.detail.cover) throw Jmlis.error('UNSUPPORTED', '该作品为视频，请使用播放器观看');
+        return { pages: [{ url: entry.detail.cover }] };
+      }
+      return { pages: [{ url: entry.originalUrl || entry.detail.cover, width: undefined, height: undefined }] };
+    },
+
+    async videos(value) {
+      const entry = await this._loadDetail(value);
+      if (!entry.isVideo || !entry.videoUrl) {
+        return [];
+      }
+      return [
+        {
+          quality: '原画',
+          label: '原画',
+          url: entry.videoUrl,
+          format: entry.videoFormat,
+          preferred: true,
+          headers: { Referer: BASE + '/' },
+        },
+      ];
     },
 
     async comments(value, req = {}) {
@@ -390,7 +612,9 @@
       if (req.parentId || page > 1) return { items: [], page, hasNext: false };
       const url = BASE + '/index.php?page=post&s=view&id=' + id;
       const doc = await Jmlis.html.parse(await this.http.text(url));
-      if (!doc.selectFirst('#image')) throw Jmlis.error('PARSE', '评论数据无效');
+      if (!doc.selectFirst('#image, video, #post-view, #container, .commentBody')) {
+        throw Jmlis.error('PARSE', '评论数据无效');
+      }
 
       const entries = findCommentEntries(doc.__raw);
       const items = entries
@@ -405,6 +629,7 @@
           const authorHref = authorNode && authorNode.a ? String(authorNode.a.href || '') : '';
           const authorName = authorNode ? Jmlis.utils.collapseWhitespace(astText(authorNode)) : '';
           const avatarSrc = findAvatarSrc(parentNode);
+          const date = extractCommentDate(bodyNode);
 
           const stripped = serializeAstWithoutInfoParents(bodyNode);
           const bodyHtml = stripped.replace(/^[\s\S]*?<br\s*\/?\s*>\s*<br\s*\/?\s*>/i, '');
@@ -415,10 +640,10 @@
             author: {
               name: authorName,
               url: absUrl(authorHref, url) || undefined,
-              avatar: absUrl(avatarSrc, url) || undefined,
+              avatar: safeHttpsUrl(avatarSrc, url) || undefined,
             },
             body,
-            date: '',
+            date,
             likes: scoreNode ? (Number(Jmlis.utils.collapseWhitespace(astText(scoreNode))) || 0) : 0,
             replyCount: 0,
             repliesAvailable: false,

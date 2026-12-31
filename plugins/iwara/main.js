@@ -161,14 +161,75 @@
     }
   }
 
-  function toItem(v) {
+  const SORT_OPTIONS = [
+    { value: 'views', label: '最多观看' },
+    { value: 'trending', label: '趋势热门' },
+    { value: 'date', label: '最新发布' },
+    { value: 'likes', label: '最多点赞' },
+  ];
+  const RATING_OPTIONS = [
+    { value: 'all', label: '全部' },
+    { value: 'general', label: '全年龄' },
+    { value: 'ecchi', label: 'Ecchi' },
+  ];
+  const ALLOWED_SORTS = new Set(SORT_OPTIONS.map((o) => o.value));
+  const ALLOWED_RATINGS = new Set(RATING_OPTIONS.map((o) => o.value));
+
+  function formatDuration(sec) {
+    const n = Math.floor(Number(sec));
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const h = Math.floor(n / 3600);
+    const m = Math.floor((n % 3600) / 60);
+    const s = n % 60;
+    const mm = h > 0 ? String(m).padStart(2, '0') : String(m);
+    const ss = String(s).padStart(2, '0');
+    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+
+  function extractAvatar(user) {
+    if (!user || typeof user !== 'object') return '';
+    const av = user.avatar;
+    if (!av) return '';
+    if (typeof av === 'string') {
+      const u = safeHttpsUrl(av, BASE);
+      return u ? u.href : '';
+    }
+    if (typeof av === 'object' && av.id && av.name) {
+      const u = safeHttpsUrl(
+        `https://i.iwara.tv/image/avatar/${encodeURIComponent(String(av.id))}/${encodeURIComponent(String(av.name))}`,
+        BASE
+      );
+      return u ? u.href : '';
+    }
+    if (typeof av === 'object' && typeof av.path === 'string' && av.path.trim()) {
+      const rel = av.path.trim().replace(/^\/+/, '');
+      const u = safeHttpsUrl(`https://i.iwara.tv/image/${rel}`, BASE);
+      return u ? u.href : '';
+    }
+    return '';
+  }
+
+  function toItem(v, isDetail = false) {
     const id = validId(v && v.id);
     const title = String((v && v.title) || '').trim();
     const f = (v && v.file) || {};
     if (!title || !f.id) return null;
-    const cover = `https://files.iwara.tv/image/thumbnail/${encodeURIComponent(String(f.id))}/thumbnail-00.jpg`;
-    const rating = String((v && v.rating) || 'unknown');
-    const authorName = String((v && v.user && (v.user.name || v.user.username)) || '');
+    const thumbRaw = Number(v && v.thumbnail);
+    const thumbIdx = Number.isInteger(thumbRaw) && thumbRaw >= 0 && thumbRaw < 100 ? thumbRaw : 0;
+    const thumbName = `thumbnail-${String(thumbIdx).padStart(2, '0')}.jpg`;
+    const cover = `https://files.iwara.tv/image/thumbnail/${encodeURIComponent(String(f.id))}/${thumbName}`;
+    const user = (v && v.user) || {};
+    const authorName = String(user.name || user.username || '').trim();
+    const handle = user.username ? String(user.username).trim() : '';
+    const avatar = extractAvatar(user);
+    const author = authorName
+      ? {
+          name: authorName,
+          ...(handle ? { handle } : {}),
+          ...(avatar ? { avatar } : {}),
+          search: { keyword: handle || authorName },
+        }
+      : undefined;
     const tags = Array.isArray(v && v.tags)
       ? v.tags
         .map((x) => {
@@ -177,35 +238,74 @@
         })
         .filter(Boolean)
       : [];
-    const descBase = String((v && v.body) || '');
-    return {
+    const desc = String((v && v.body) || '').trim();
+    const duration = formatDuration(f.duration);
+    const uploaded = v && v.createdAt ? String(v.createdAt) : '';
+    const views = Number.isFinite(Number(v && v.numViews)) && Number(v.numViews) >= 0
+      ? Math.floor(Number(v.numViews))
+      : undefined;
+    const likesNum = Number.isFinite(Number(v && v.numLikes)) && Number(v.numLikes) >= 0
+      ? Math.floor(Number(v.numLikes))
+      : undefined;
+    const commentsCount = Number.isFinite(Number(v && v.numComments)) && Number(v.numComments) >= 0
+      ? Math.floor(Number(v.numComments))
+      : undefined;
+    const stats = {};
+    if (views !== undefined) stats.views = views;
+    if (likesNum !== undefined) stats.likes = likesNum;
+    if (commentsCount !== undefined) stats.comments = commentsCount;
+
+    const item = {
       id,
       title,
       subtitle: authorName,
       authors: authorName ? [authorName] : [],
       cover,
       coverAspect: 16 / 9,
-      url: `${BASE}/video/${id}/${(v && v.slug) || ''}`,
-      duration: Number(f.duration) || 0,
-      description: `${descBase}${descBase ? '\n' : ''}rating:${rating}`,
-      contentRating: rating,
-      tags: tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [],
-      chapters: null,
-      singleChapterId: id,
-      mediaKind: 'video',
+      duration,
+      mediaType: 'video',
     };
+    if (author) item.author = author;
+    if (uploaded) item.uploaded = uploaded;
+    if (views !== undefined) item.views = views;
+    if (likesNum !== undefined) item.likes = String(likesNum);
+    if (Object.keys(stats).length) item.stats = stats;
+    if (typeof (v && v.liked) === 'boolean') item.isLiked = v.liked;
+
+    if (isDetail) {
+      item.url = `${BASE}/video/${id}/${(v && v.slug) || ''}`;
+      item.description = desc;
+      item.tags = tags.length ? [{ namespace: 'tag', label: '标签', tags }] : [];
+      item.authorSearch = authorName ? { keyword: handle || authorName } : null;
+      item.chapters = null;
+      item.singleChapterId = id;
+    } else if (tags.length) {
+      item.tags = tags.map((t) => t.name);
+    }
+    return item;
   }
 
   async function fetchListing(ctx, req = {}, query) {
     const page = Math.max(1, Math.floor(Number(req.page) || 1));
-    const data = query === undefined
-      ? await apiGet(ctx, '/videos', { sort: 'views', page: page - 1, limit: PAGE_SIZE })
-      : await apiGet(ctx, '/search', { type: 'videos', query: String(query).slice(0, 100), page: page - 1, limit: PAGE_SIZE });
+    const rawOpts = query === undefined ? (req.options || {}) : (req.filters || {});
+    const sort = ALLOWED_SORTS.has(String(rawOpts.sort || '')) ? String(rawOpts.sort) : 'views';
+    const rating = ALLOWED_RATINGS.has(String(rawOpts.rating || '')) ? String(rawOpts.rating) : 'all';
+    let data;
+    if (query === undefined) {
+      const params = { sort, page: page - 1, limit: PAGE_SIZE };
+      if (rating !== 'all') params.rating = rating;
+      data = await apiGet(ctx, '/videos', params);
+    } else {
+      const params = { type: 'videos', query: String(query).slice(0, 100), page: page - 1, limit: PAGE_SIZE };
+      if (rawOpts.sort && ALLOWED_SORTS.has(String(rawOpts.sort))) params.sort = String(rawOpts.sort);
+      if (rating !== 'all') params.rating = rating;
+      data = await apiGet(ctx, '/search', params);
+    }
     const rows = Array.isArray(data && data.results) ? data.results : [];
     const items = [];
     for (const row of rows) {
       try {
-        const mapped = toItem(row);
+        const mapped = toItem(row, false);
         if (mapped) items.push(mapped);
       } catch (_) {}
     }
@@ -236,7 +336,7 @@
     apiVersion: 1,
     key: 'iwara',
     name: 'Iwara',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'anime',
@@ -245,8 +345,7 @@
     description: '动画与创作视频，支持热门、搜索、评论与多清晰度播放',
     homepage: `${BASE}/`,
     domains: ['iwara.tv'],
-    network: { mode: 'browser', origin: API, vpnHint: true },
-    media: { mode: 'native', origin: BASE, scope: 'session' },
+    network: { mode: 'browser', vpnHint: true },
     imageHeaders: { Referer: `${BASE}/` },
     linkPatterns: ['iwara\\.tv/video/([A-Za-z0-9]{8,32})'],
     idPattern: '^[A-Za-z0-9]{8,32}$',
@@ -255,8 +354,23 @@
     pagination: 'paged',
     detailLayout: 'standard',
     browseLayout: 'grid',
-    feeds: [{ key: 'popular', label: '热门', layout: 'grid', pagination: 'paged' }],
+    feeds: [
+      {
+        key: 'popular',
+        label: '热门',
+        layout: 'grid',
+        pagination: 'paged',
+        options: [
+          { key: 'sort', label: '排序', default: 'views', options: SORT_OPTIONS },
+          { key: 'rating', label: '分级', default: 'all', options: RATING_OPTIONS },
+        ],
+      },
+    ],
     searchHint: '搜索 MMD、动画或作者',
+    searchFilters: [
+      { key: 'sort', label: '排序', default: 'views', options: SORT_OPTIONS },
+      { key: 'rating', label: '分级', default: 'all', options: RATING_OPTIONS },
+    ],
 
     async feed(key, req = {}) {
       if (key !== 'popular') {
@@ -274,9 +388,27 @@
     async detail(value) {
       const id = validId(value);
       const v = await apiGet(this, `/video/${id}`);
-      const item = toItem(v);
+      const item = toItem(v, true);
       if (!item) throw Jmlis.error('NOT_FOUND', '视频不存在');
       return item;
+    },
+
+    async related(value) {
+      const id = validId(value);
+      try {
+        const data = await apiGet(this, `/video/${id}/related`);
+        const rows = Array.isArray(data && data.results) ? data.results : [];
+        const items = [];
+        for (const row of rows) {
+          try {
+            const mapped = toItem(row, false);
+            if (mapped && mapped.id !== id) items.push(mapped);
+          } catch (_) {}
+        }
+        return { items, page: 1, hasNext: false };
+      } catch (_) {
+        return { items: [], page: 1, hasNext: false };
+      }
     },
 
     async comments(value, req = {}) {
@@ -319,14 +451,18 @@
         const body = normalizeCommentText(row.body);
         if (!body) continue;
         const replyCount = Math.max(0, Math.floor(Number(row.numReplies) || 0));
+        const avatar = extractAvatar(row.user);
+        const author = {
+          name: String((row.user && (row.user.name || row.user.username)) || ''),
+        };
+        if (avatar) author.avatar = avatar;
+        const likesVal = Math.max(0, Math.floor(Number(row.numLikes != null ? row.numLikes : row.likes) || 0));
         const entry = {
           id: cid,
-          author: {
-            name: String((row.user && (row.user.name || row.user.username)) || ''),
-          },
+          author,
           body,
           date: String(row.createdAt || ''),
-          likes: 0,
+          likes: likesVal,
           replyCount,
           repliesAvailable: replyCount > 0,
           replies: [],
@@ -352,11 +488,22 @@
         const src = (row && row.src && (row.src.view || row.src.download)) || (row && row.url);
         const url = safeHttpsUrl(src, BASE);
         if (!url) continue;
-        const label = String((row && (row.name || row.quality)) || '原站');
-        const qm = label.match(/\d+/);
-        const quality = qm ? Number(qm[0]) : 0;
+        const rawLabel = String((row && (row.name || row.quality)) || '').trim();
+        const isSource = /^(?:source|original)$/i.test(rawLabel);
+        let rank = 0;
+        let quality = '0';
+        if (isSource) {
+          rank = 9999;
+          quality = rawLabel || 'Source';
+        } else {
+          const qm = rawLabel.match(/\d+/);
+          rank = qm ? Number(qm[0]) : 0;
+          quality = qm ? qm[0] : (rawLabel || '0');
+        }
+        const label = rawLabel || (rank > 0 && rank < 9999 ? `${rank}P` : '原站');
         const isHls = /\.m3u8$/i.test(url.pathname);
         out.push({
+          _rank: rank,
           url: url.href,
           format: isHls ? 'hls' : 'mp4',
           label,
@@ -364,12 +511,21 @@
           headers: { Referer: `${BASE}/` },
         });
       }
-      out.sort((a, b) => b.quality - a.quality);
+      out.sort((a, b) => b._rank - a._rank);
       if (!out.length) {
         throw Jmlis.error('UNSUPPORTED', '此视频没有可用播放地址');
       }
-      out[0].preferred = true;
-      return out;
+      return out.map((item, idx) => {
+        const entry = {
+          url: item.url,
+          format: item.format,
+          label: item.label,
+          quality: item.quality,
+          headers: item.headers,
+        };
+        if (idx === 0) entry.preferred = true;
+        return entry;
+      });
     },
   });
 })();

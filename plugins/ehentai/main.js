@@ -19,7 +19,6 @@
     {
       key: 'categories',
       label: '分类',
-      type: 'select',
       default: '',
       options: [
         { value: '', label: '全部' },
@@ -38,7 +37,6 @@
     {
       key: 'language',
       label: '语言',
-      type: 'select',
       default: '',
       options: [
         { value: '', label: '不限' },
@@ -51,7 +49,6 @@
     {
       key: 'minRating',
       label: '最低评分',
-      type: 'select',
       default: '',
       options: [
         { value: '', label: '不限' },
@@ -64,7 +61,6 @@
     {
       key: 'torrent',
       label: '种子',
-      type: 'select',
       default: '',
       options: [
         { value: '', label: '不限' },
@@ -74,7 +70,6 @@
     {
       key: 'expunged',
       label: '已删除',
-      type: 'select',
       default: '',
       options: [
         { value: '', label: '隐藏已删除' },
@@ -84,7 +79,6 @@
     {
       key: 'disableLanguage',
       label: '语言排除规则',
-      type: 'select',
       default: '',
       options: [
         { value: '', label: '遵循站点设置' },
@@ -94,7 +88,6 @@
     {
       key: 'disableUploader',
       label: '上传者排除规则',
-      type: 'select',
       default: '',
       options: [
         { value: '', label: '遵循站点设置' },
@@ -104,7 +97,6 @@
     {
       key: 'disableTags',
       label: '标签排除规则',
-      type: 'select',
       default: '',
       options: [
         { value: '', label: '遵循站点设置' },
@@ -115,7 +107,6 @@
   const rankingPeriod = {
     key: 'period',
     label: '周期',
-    type: 'select',
     default: '15',
     options: [
       { value: '15', label: '昨日' },
@@ -152,7 +143,23 @@
     Misc: ['杂项', '#777777'],
     Private: ['私有', '#777777'],
   };
-  const LANGUAGE_LABELS = { chinese: '中文', japanese: '日文', english: '英文', korean: '韩文' };
+  const LANGUAGE_LABELS = {
+    chinese: '中文',
+    japanese: '日文',
+    english: '英文',
+    korean: '韩文',
+    spanish: '西班牙文',
+    french: '法文',
+    german: '德文',
+    russian: '俄文',
+    italian: '意大利文',
+    portuguese: '葡萄牙文',
+    polish: '波兰文',
+    thai: '泰文',
+    vietnamese: '越南文',
+    dutch: '荷兰文',
+    ukrainian: '乌克兰文',
+  };
   const NAMESPACES = [
     ['language', '语言'],
     ['parody', '原作'],
@@ -308,6 +315,10 @@
   function isHostCompatibleImageUrl(rawUrl) {
     try {
       const u = new URL(String(rawUrl || ''));
+      const host = String(u.hostname || '').toLowerCase();
+      if (!host) return false;
+      if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return false;
+      if (host.indexOf(':') >= 0 || /^\[.*\]$/.test(host)) return false;
       return u.protocol === 'https:' && (u.port === '' || u.port === '443');
     } catch (_) {
       return false;
@@ -350,8 +361,10 @@
     }
     const nl = /nl\('([^']+)'\)/.exec(String(html || ''));
     const showkey = /showkey\s*=\s*["']([^"']+)["']/.exec(String(html || ''));
+    const fullImgM = /<a[^>]*\bhref=["']([^"']*\/fullimg(?:\.php|\/)[^"']*)["']/i.exec(String(html || ''));
     return {
       url: src,
+      fullimg: fullImgM ? unescapeHtml(fullImgM[1]) : '',
       width,
       height,
       nl: nl ? nl[1] : null,
@@ -407,16 +420,31 @@
     }
     const cat = CATEGORY_LABELS[meta.category] || [meta.category || '', '#777777'];
     const rating = toFloat(meta.rating);
+    const uploader = unescapeHtml(meta.uploader || '');
+    const favCount = Number(meta.favcount) || 0;
+    const ratingCount = Number(meta.rating_count) || 0;
+    const authorSearch = uploader
+      ? { keyword: 'uploader:"' + uploader.replace(/["\\]/g, '') + '"' }
+      : undefined;
     return {
       // Keep the origin with every list item so a site setting change does not re-resolve an old id.
       id: base + '/g/' + meta.gid + '/' + meta.token + '/',
       title: unescapeHtml(meta.title),
       subtitle: unescapeHtml(meta.title_jpn || ''),
       authors: (groups.artist || []).concat(groups.group || []),
-      uploader: unescapeHtml(meta.uploader || ''),
+      uploader,
+      authorSearch,
       cover: thumb(meta.thumb, base),
       pages: Number(meta.filecount) || 0,
       rating,
+      likes: favCount > 0 ? String(favCount) : undefined,
+      stats: (favCount > 0 || ratingCount > 0)
+        ? {
+            bookmarks: favCount > 0 ? favCount : undefined,
+            likes: favCount > 0 ? favCount : undefined,
+            ratingCount: ratingCount > 0 ? ratingCount : undefined,
+          }
+        : undefined,
       badge: rating !== null && rating > 0 ? '★' + rating.toFixed(2) : '',
       language: LANGUAGE_LABELS[lang] || lang,
       category: cat[0],
@@ -548,7 +576,7 @@
     apiVersion: 1,
     key: 'ehentai',
     name: 'E-Hentai',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'doujin',
@@ -563,8 +591,6 @@
     idPattern: '^(\\d+)[_/ ]([0-9a-f]{10})/?$',
     account: {
       type: 'cookies',
-      title: 'E-Hentai 账号（登录后可切换里站 ExHentai 并解锁收藏）',
-      required: false,
       loginUrl: 'https://forums.e-hentai.org/index.php?act=Login&CODE=00',
       cookieUrl: PUBLIC_ORIGIN + '/',
       requiredCookies: [COOKIE_MEMBER, COOKIE_PASS],
@@ -592,6 +618,13 @@
           { value: '400', label: '0.4 秒（推荐）' },
           { value: '800', label: '0.8 秒（保守）' },
         ],
+      },
+      {
+        key: 'originalImage',
+        type: 'switch',
+        label: '优先原图',
+        description: '开启后优先解析单页 fullimg 原图链接（可能消耗更多配额与流量），失败自动回退普通大图',
+        default: false,
       },
     ],
     defaultFeed: 'toplist',
@@ -1119,21 +1152,40 @@
         };
       });
       const size = meta.filesize ? (meta.filesize / 1048576).toFixed(1) + ' MB' : '';
+      const favCount = Number(meta.favcount) || 0;
+      const ratingCount = Number(meta.rating_count) || 0;
       const summaryParts = [];
-      if (item.rating !== null && item.rating > 0) summaryParts.push('评分 ★' + item.rating.toFixed(2));
+      if (item.rating !== null && item.rating > 0) {
+        summaryParts.push('评分 ★' + item.rating.toFixed(2) + (ratingCount > 0 ? '（' + ratingCount + '人）' : ''));
+      }
+      if (favCount > 0) summaryParts.push('收藏 ' + favCount);
       if (size) summaryParts.push('体积 ' + size);
       if (item.language) summaryParts.push('语言 ' + item.language);
+      if (meta.parent_gid) summaryParts.push('父画廊 ' + meta.parent_gid);
       if (meta.expunged) summaryParts.push('状态 已删除');
       const thumbs = [];
       for (let i = 0; i < state.perPage && i < item.pages; i++) thumbs.push(state.thumbs.get(i) || null);
+      const uploader = unescapeHtml(meta.uploader || '');
+      const authorSearch = uploader
+        ? { keyword: 'uploader:"' + uploader.replace(/["\\]/g, '') + '"' }
+        : undefined;
       return Object.assign(item, {
         // A public fallback must not change the history, favorite or download key.
         id: String(workId),
         url: base + '/g/' + gid + '/' + token + '/',
         authors: (groups.artist || []).concat(groups.group || []),
-        uploader: unescapeHtml(meta.uploader || ''),
+        uploader,
+        authorSearch,
+        likes: String(favCount),
+        stats: {
+          bookmarks: favCount > 0 ? favCount : undefined,
+          likes: favCount > 0 ? favCount : undefined,
+          ratingCount: ratingCount > 0 ? ratingCount : undefined,
+        },
         description: summaryParts.join(' · '),
         size,
+        parentGid: meta.parent_gid ? String(meta.parent_gid) : undefined,
+        parentKey: meta.parent_key ? String(meta.parent_key) : undefined,
         expunged: !!meta.expunged,
         isFavorited: state.isFavorited,
         favoriteFolderId: state.favoriteFolderId,
@@ -1273,8 +1325,18 @@
         result = nextResult;
       }
 
+      let finalUrl = result.url;
+      if (this.settings && this.settings.originalImage && result.fullimg) {
+        try {
+          const fullUrl = new URL(result.fullimg, base).href;
+          if (isHostCompatibleImageUrl(fullUrl)) {
+            finalUrl = fullUrl;
+          }
+        } catch (_) {}
+      }
+
       return {
-        url: result.url,
+        url: finalUrl,
         width: result.width,
         height: result.height,
         headers: { Referer: base + '/' },
@@ -1298,7 +1360,7 @@
       const cursor = request.cursor !== undefined && request.cursor !== null ? String(request.cursor) : null;
       const params = {};
       if (folder !== null) {
-        if (!/^\d$/.test(folder)) throw Jmlis.error('CONFIG', '原站互动数据无效');
+        if (folder !== 'all' && !/^\d$/.test(folder)) throw Jmlis.error('CONFIG', '原站互动数据无效');
         params.favcat = folder;
       }
       if (page > 1 && !cursor) throw Jmlis.error('UNSUPPORTED', 'E-Hentai 只能按顺序翻页');
@@ -1311,7 +1373,9 @@
       const html = listing.html;
       const doc = listing.doc;
       const folders = listing.folders;
-      if (folder !== null && !folders.some((row) => row.id === folder)) throw Jmlis.error('PARSE', '原站互动数据无效');
+      if (folder !== null && folder !== 'all' && !folders.some((row) => row.id === folder)) {
+        throw Jmlis.error('PARSE', '原站互动数据无效');
+      }
       const parsed = parseListing(html);
       const pairs = parsed.pairs;
       const linkEl = doc.selectFirst('#unext');

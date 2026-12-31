@@ -8,7 +8,12 @@
   const SORT_OPTIONS = [
     { value: 'trending', label: '热门' },
     { value: 'latest', label: '最新' },
+    { value: 'top', label: '全部排行' },
+    { value: 'top7', label: '7天排行' },
+    { value: 'top28', label: '28天排行' },
+    { value: 'best', label: '最佳' },
   ];
+  const VALID_SORTS = new Set(SORT_OPTIONS.map((x) => x.value));
 
   let token = null;
   let authPromise = null;
@@ -20,11 +25,39 @@
     return id;
   }
 
+  function isPublicHost(hostname) {
+    const h = String(hostname || '').toLowerCase();
+    if (!h || h === 'localhost' || h.endsWith('.local') || h.endsWith('.localhost') || h.endsWith('.internal')) return false;
+    if (h.startsWith('[') || h.includes(':')) return false;
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(h)) return false;
+    return h.includes('.');
+  }
+
   function safeHttps(raw) {
     const s = String(raw == null ? '' : raw).trim();
     if (!s) return '';
     const u = Jmlis.url.parse(s, BASE);
-    return u && u.protocol === 'https:' && !u.username && !u.password ? u.href : '';
+    if (!u || u.protocol !== 'https:' || u.username || u.password || u.port) return '';
+    if (!isPublicHost(u.hostname)) return '';
+    return u.href;
+  }
+
+  function formatDuration(seconds) {
+    const sec = Math.floor(Number(seconds) || 0);
+    if (sec <= 0) return '';
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    const mm = String(m).padStart(2, '0');
+    const ss = String(s).padStart(2, '0');
+    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+
+  function formatUnixDate(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const d = new Date(n * 1000);
+    return Number.isFinite(d.getTime()) ? d.toISOString() : '';
   }
 
   async function tagDirectory(ctx) {
@@ -114,33 +147,40 @@
     const w = Number(g.width);
     const h = Number(g.height);
     const aspect = (Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0) ? (w / h) : 1;
-    const durationNum = Number(g.duration);
+    const durationStr = formatDuration(g.duration);
     const userName = String(g.userName || '').trim();
     const likesNum = Number(g.likes);
     const viewsNum = Number(g.views);
+    const uploaded = formatUnixDate(g.createDate);
+    const niche = Array.isArray(g.niches) && g.niches.length
+      ? String(g.niches[0] || '').trim()
+      : '';
     const item = {
       id,
       title,
       cover,
       coverAspect: aspect,
       url: `${BASE}/watch/${id}`,
-      mediaKind: 'video',
       mediaType: 'video',
     };
     if (userName) {
       item.authors = [userName];
-      item.author = { name: userName, search: { keyword: userName } };
+      item.author = { name: userName, search: { keyword: `user:${userName}` } };
     }
-    if (Number.isFinite(durationNum) && durationNum > 0) {
-      item.duration = String(Math.round(durationNum));
+    if (niche) item.community = niche;
+    if (uploaded) {
+      item.uploaded = uploaded;
+      item.publishedAt = uploaded;
+    }
+    if (durationStr) {
+      item.duration = durationStr;
     }
     if (Number.isFinite(likesNum) && likesNum > 0) item.likes = String(Math.round(likesNum));
     if (Number.isFinite(viewsNum) && viewsNum > 0) item.views = Math.round(viewsNum);
     if (item.likes || item.views) {
-      item.stats = {
-        likes: item.likes,
-        views: item.views,
-      };
+      item.stats = {};
+      if (item.likes) item.stats.likes = Math.round(likesNum);
+      if (item.views) item.stats.views = Math.round(viewsNum);
     }
     return item;
   }
@@ -148,16 +188,20 @@
   async function fetchListing(ctx, req = {}, keyword) {
     const page = Math.max(1, Math.floor(Number(req.page) || 1));
     const order = String((req.options && req.options.sort) || 'trending');
-    if (order !== 'trending' && order !== 'latest') {
+    if (!VALID_SORTS.has(order)) {
       throw Jmlis.error('CONFIG', '筛选参数无效');
     }
-    const searchText = keyword === undefined ? '' : String(keyword).slice(0, 100);
-    const d = await apiGet(ctx, '/v2/gifs/search', {
-      search_text: searchText,
-      order,
-      count: 20,
-      page,
-    });
+    const searchText = keyword === undefined ? '' : String(keyword).trim().slice(0, 100);
+    const userMatch = /^user:\s*([A-Za-z0-9_.-]{1,64})$/i.exec(searchText);
+    const params = { order, count: 20, page };
+    if (req.cursor) params.cursor = String(req.cursor);
+    let d;
+    if (userMatch) {
+      d = await apiGet(ctx, `/v2/users/${encodeURIComponent(userMatch[1])}/search`, params);
+    } else {
+      params.search_text = searchText;
+      d = await apiGet(ctx, '/v2/gifs/search', params);
+    }
     if (!d || !Array.isArray(d.gifs)) {
       throw Jmlis.error('PARSE', 'RedGifs 返回的数据无效');
     }
@@ -165,10 +209,14 @@
     if (d.gifs.length > 0 && !items.length) {
       throw Jmlis.error('PARSE', 'RedGifs 返回的数据无效');
     }
+    const totalPages = Number(d.pages) > 0 ? Math.floor(Number(d.pages)) : undefined;
+    const cursor = d.cursor ? String(d.cursor) : undefined;
     return {
       items,
       page,
-      hasNext: (Number(d.pages) || 0) > page || Boolean(d.cursor),
+      totalPages,
+      cursor,
+      hasNext: (totalPages || 0) > page || Boolean(cursor),
     };
   }
 
@@ -176,21 +224,25 @@
     apiVersion: 1,
     key: 'redgifs',
     name: 'RedGifs',
-    version: '1.1.0',
+    version: '1.1.2',
     minAppVersion: '3.0.0',
     type: 'video',
     category: 'shortvideo',
     language: 'en',
     color: '#E52D27',
-    description: '短视频热门、搜索与 MP4 播放',
+    description: '短视频热门、作者/标签搜索与 MP4 播放',
     homepage: `${BASE}/`,
     domains: ['redgifs.com'],
     network: { mode: 'native', vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: BASE },
     idPattern: '^[A-Za-z0-9]{4,64}$',
+    linkPatterns: [
+      'redgifs\\.com/watch/([A-Za-z0-9]{4,64})(?:[/?#]|$)',
+      'redgifs\\.com/ifr/([A-Za-z0-9]{4,64})(?:[/?#]|$)',
+    ],
     defaultFeed: 'trending',
     layout: 'shortVideo',
     pagination: 'infinite',
+    detailLayout: 'standard',
     browseLayout: 'grid',
     feeds: [
       {
@@ -198,6 +250,7 @@
         label: '热门',
         layout: 'shortVideo',
         pagination: 'infinite',
+        detailLayout: 'standard',
         options: [
           {
             key: 'sort',
@@ -212,6 +265,7 @@
         label: '标签',
         layout: 'shortVideo',
         pagination: 'infinite',
+        detailLayout: 'standard',
         options: [
           {
             key: 'tagGroup',
@@ -311,6 +365,22 @@
       return fetchListing(this, req, key === 'categories' ? tag : undefined);
     },
 
+    async searchSuggestions(keyword) {
+      const q = String(keyword || '').trim().toLowerCase();
+      const rows = await tagDirectory(this);
+      const matches = q
+        ? rows
+            .filter((r) => r.name.toLowerCase().includes(q))
+            .sort((a, b) => {
+              const ap = a.name.toLowerCase().startsWith(q) ? 0 : 1;
+              const bp = b.name.toLowerCase().startsWith(q) ? 0 : 1;
+              if (ap !== bp) return ap - bp;
+              return b.count - a.count || a.name.localeCompare(b.name);
+            })
+        : [...rows].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+      return matches.slice(0, 15).map((r) => ({ keyword: r.name, label: r.name }));
+    },
+
     async search(req = {}) {
       const q = String(req.keyword || '').trim();
       if (!q) return { items: [], page: Math.max(1, Math.floor(Number(req.page) || 1)), hasNext: false };
@@ -323,14 +393,25 @@
       const g = (d && d.gif) || d;
       const item = parseItem(g);
       if (!item) throw Jmlis.error('NOT_FOUND', '短视频不存在');
-      return {
+      const seenTags = new Set();
+      const tagItems = [];
+      for (const rawTag of (Array.isArray(g && g.tags) ? g.tags : [])) {
+        const name = String(rawTag || '').trim();
+        const lower = name.toLowerCase();
+        if (!name || seenTags.has(lower)) continue;
+        seenTags.add(lower);
+        tagItems.push({ name, keyword: name });
+      }
+      const out = {
         ...item,
         description: String((g && g.description) || ''),
         chapters: null,
         singleChapterId: item.id,
-        mediaKind: 'video',
-        tags: [],
+        mediaType: 'video',
+        tags: tagItems.length ? [{ namespace: 'tag', label: '标签', tags: tagItems }] : [],
       };
+      if (item.author && item.author.search) out.authorSearch = item.author.search;
+      return out;
     },
 
     async videos(value) {

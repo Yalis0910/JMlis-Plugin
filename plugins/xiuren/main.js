@@ -208,12 +208,47 @@
   }
 
   function remember(post) {
-    const key = String(post.id);
-    postCache.delete(key);
-    postCache.set(key, { post, time: Date.now() });
-    while (postCache.size > POST_CACHE_MAX) {
+    if (!post || !post.id) return;
+    const entry = { post, time: Date.now() };
+    const idKey = String(post.id);
+    postCache.delete(idKey);
+    postCache.set(idKey, entry);
+    if (post.slug) {
+      let slugKey = String(post.slug);
+      try { slugKey = decodeURIComponent(slugKey); } catch (_) {}
+      if (slugKey && slugKey !== idKey) {
+        postCache.delete(slugKey);
+        postCache.set(slugKey, entry);
+      }
+    }
+    while (postCache.size > POST_CACHE_MAX * 2) {
       postCache.delete(postCache.keys().next().value);
     }
+  }
+
+  function bestFromSrcset(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    let bestUrl = '';
+    let bestScore = -1;
+    for (const part of s.split(',')) {
+      const tokens = part.trim().split(/\s+/);
+      if (!tokens[0]) continue;
+      const candidate = decodeEntities(tokens[0]);
+      const desc = tokens[1] || '';
+      const num = parseFloat(desc) || 0;
+      const score = desc.endsWith('w') ? num : (desc.endsWith('x') ? num * 1000 : 0);
+      if (score >= bestScore && isPublicHttpsUrl(candidate)) {
+        bestScore = score;
+        bestUrl = candidate;
+      }
+    }
+    return bestUrl;
+  }
+
+  function isImageUrl(raw) {
+    const parsed = isPublicHttpsUrl(raw);
+    return Boolean(parsed && /\.(?:jpe?g|png|webp|gif|avif)(?:$|\?)/i.test(parsed.pathname));
   }
 
   async function extractImages(post) {
@@ -221,19 +256,36 @@
     const doc = await Jmlis.html.parse(html);
     const out = [];
     const seen = new Set();
-    for (const img of doc.select('img')) {
-      const url = decodeEntities(img.attr('data-src') || img.attr('src') || '').trim();
-      const parsed = isPublicHttpsUrl(url);
-      if (!parsed || !/\.(?:jpe?g|png|webp|gif)$/i.test(parsed.pathname)) continue;
-      if (!parsed.pathname.includes('/wp-content/uploads/')) continue;
-      const width = Number(img.attr('width')) || 0;
-      const height = Number(img.attr('height')) || 0;
-      if ((width && height && Math.max(width, height) < 500) || seen.has(url)) continue;
+
+    const pushUrl = (rawUrl, img) => {
+      const url = decodeEntities(rawUrl || '').trim();
+      if (!url || !isImageUrl(url) || seen.has(url)) return false;
       seen.add(url);
       const page = { url };
+      const width = img ? Number(img.attr('width')) || 0 : 0;
+      const height = img ? Number(img.attr('height')) || 0 : 0;
       if (width > 0) page.width = width;
       if (height > 0) page.height = height;
       out.push(page);
+      return true;
+    };
+
+    for (const a of doc.select('a[href]')) {
+      const img = a.selectFirst('img');
+      if (!img) continue;
+      const href = decodeEntities(a.attr('href') || '').trim();
+      if (isImageUrl(href)) {
+        pushUrl(href, img);
+      }
+    }
+    for (const img of doc.select('img')) {
+      const candidate = img.attr('data-src') ||
+        img.attr('data-lazy-src') ||
+        img.attr('data-original') ||
+        bestFromSrcset(img.attr('data-srcset')) ||
+        bestFromSrcset(img.attr('srcset')) ||
+        img.attr('src') || '';
+      pushUrl(candidate, img);
     }
     return out;
   }
@@ -341,7 +393,6 @@
     const query = filtersFor(ctx, filters);
     const { data, response, ended } = await fetchPosts(ctx, { per_page: PAGE_SIZE, page, ...query, ...extra });
     const totalPages = headersNumber(response, 'x-wp-totalpages');
-    const total = headersNumber(response, 'x-wp-total');
     const items = [];
     for (const p of data) {
       if (!allowed(ctx, p, filters)) continue;
@@ -354,7 +405,6 @@
       hasNext: !ended && (totalPages !== null ? page < totalPages : data.length === PAGE_SIZE),
     };
     if (totalPages !== null) out.totalPages = totalPages;
-    if (total !== null) out.total = total;
     return out;
   }
 
@@ -433,7 +483,7 @@
         if (!slugs.includes(slug)) slugs.push(slug);
       } catch (_) {}
     }
-    if (!slugs.length || slugs.length > 30) {
+    if (!slugs.length) {
       throw Jmlis.error('PARSE', '未找到图片推荐或热门列表');
     }
 
@@ -499,7 +549,7 @@
     apiVersion: 1,
     key: SITE.key,
     name: SITE.name,
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'gallery',
@@ -511,7 +561,7 @@
     network: { mode: 'native', vpnHint: true },
     imageHeaders: { Referer: SITE.home + '/' },
     linkPatterns: ['xiuren\\.biz/([^/?#]+)(?:/|[?#]|$)'],
-    idPattern: '^[1-9]\\d{0,14}$',
+    idPattern: '^[A-Za-z0-9_%-]{1,240}$',
     defaultFeed: 'popular',
     layout: 'masonry',
     pagination: 'infinite',
@@ -576,7 +626,6 @@
         url: hostAllowed(post.link) ? post.link : SITE.home,
         chapters: null,
         authors: [],
-        thumbnails: pages.map((p) => p.url),
         description: stripHtml(post.excerpt && post.excerpt.rendered),
         tags: groups,
       };
@@ -592,8 +641,7 @@
       const id = /^[1-9]\d{0,14}$/.test(raw) ? raw : String((await getPost(this, raw)).post.id);
       const page = pageNumber(req && req.page);
       const parent = req && req.parentId ? numberFilter(req.parentId) : null;
-      const params = { post: id, page, per_page: 20 };
-      if (parent) params.parent = parent;
+      const params = { post: id, page, per_page: 20, parent: parent ? parent : 0 };
 
       const res = await this.http.get(SITE.api + '/comments', { params, timeout: 15000 });
       if (!isOk(res)) {
@@ -607,14 +655,37 @@
       if (!Array.isArray(rows) || rows.some((c) => !c || !c.id || String(c.post) !== id || !c.content || typeof c.content.rendered !== 'string')) {
         throw Jmlis.error('PARSE', '评论数据无效');
       }
+
+      const replyCounts = new Map();
+      if (!parent && rows.length) {
+        try {
+          const childRes = await this.http.get(SITE.api + '/comments', {
+            params: { post: id, parent_exclude: 0, per_page: 100 },
+            timeout: 12000,
+          });
+          if (isOk(childRes)) {
+            const childRows = parseJsonSafe(childRes.body);
+            if (Array.isArray(childRows)) {
+              for (const r of childRows) {
+                if (r && Number(r.parent) > 0) {
+                  const pid = String(r.parent);
+                  replyCounts.set(pid, (replyCounts.get(pid) || 0) + 1);
+                }
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
       const items = [];
       for (const c of rows) {
         const body = htmlToPlainText(c.content.rendered);
         if (!body) continue;
+        const cid = String(c.id);
+        const replyCount = replyCounts.get(cid) || 0;
         const avatar = (c.author_avatar_urls && (c.author_avatar_urls['96'] || c.author_avatar_urls['48'])) || undefined;
         items.push({
-          id: String(c.id),
-          parentId: c.parent ? String(c.parent) : undefined,
+          id: cid,
           author: {
             name: String(c.author_name || '匿名用户'),
             avatar,
@@ -622,8 +693,8 @@
           body,
           date: c.date_gmt ? c.date_gmt + 'Z' : (c.date || ''),
           likes: 0,
-          replyCount: 0,
-          repliesAvailable: false,
+          replyCount,
+          repliesAvailable: replyCount > 0,
           replies: [],
         });
       }

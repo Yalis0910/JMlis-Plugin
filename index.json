@@ -4,12 +4,12 @@
   "name": "JMlis 插件仓库",
   "description": "JMlis 漫画、小说与视频扩展插件仓库（支持在线订阅、校验与更新）",
   "homepage": "https://github.com/Yalis0910/JMlis-Plugin",
-  "updatedAt": "2026-12-31T03:03:48.707Z",
+  "updatedAt": "2026-12-31T07:14:16.532Z",
   "plugins": [
     {
       "key": "acfan",
       "name": "ACFAN",
-      "version": "1.3.0",
+      "version": "1.3.2",
       "minAppVersion": "3.1.1",
       "maxAppVersion": null,
       "type": "mixed",
@@ -21,7 +21,7 @@
       "language": "zh",
       "description": "ACFAN 漫画、里番动漫、视频与社区动态（吃瓜图文/视频）混合源，支持多标签、动态话题与热门UP主筛选、点击作者查看主页动态、全文搜索、漫画阅读、HLS 播放、推荐与评论",
       "file": "plugins/acfan/main.js",
-      "sha256": "a11e2ab4289decc6ae8c447b6d9b7751d8bb6f3eb79449e81058de746c4a65a9",
+      "sha256": "62836282e964f83241ee42ff15577485b087eb31ef5664b628bd962331c3cec6",
       "domains": [
         "acpcssr.jqfvntoo.work",
         "acfan1.730nun1l.work",
@@ -35,7 +35,7 @@
     {
       "key": "alicesw",
       "name": "爱丽丝书屋",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "novel",
@@ -43,7 +43,7 @@
       "language": "zh",
       "description": "爱丽丝书屋小说源，支持热门、更新、榜单、分类、搜索、正文阅读与原站书架收藏同步",
       "file": "plugins/alicesw/main.js",
-      "sha256": "7ea2a310967309c2e8bfb8548e0dbeedc40338f4b27c25ed361d4badb9918e1b",
+      "sha256": "b0b76ca7c68ad8c52bba5cd221184a8c5c998b66065572bc2d7575fc6e7f876e",
       "domains": [
         "www.alicesw.com"
       ],
@@ -54,7 +54,7 @@
     {
       "key": "asmrhoney",
       "name": "ASMRHoney",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -62,7 +62,7 @@
       "language": "zh",
       "description": "中文与多语 ASMR 音视频，支持创作者和标签筛选",
       "file": "plugins/asmrhoney/main.js",
-      "sha256": "8dec5922bd4f960c9f842d610dc61917b9e4265afc43661beddd4ad81bc636bf",
+      "sha256": "f78dcc32f16f85ae23cdc105d7a3c2f2e62c2b19984d4fadf8b6a60bf0daba07",
       "domains": [
         "asmrhoney.com"
       ],
@@ -73,7 +73,7 @@
     {
       "key": "av123",
       "name": "123AV",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -81,7 +81,7 @@
       "language": "zh-Hans",
       "description": "JAV 视频，支持推荐、热门、分类范围筛选、搜索与 HLS 播放（需过盾）",
       "file": "plugins/av123/main.js",
-      "sha256": "9ab23389fc29a9e4c05942464e5b1a39264fddffcc85d5b631a0fd4d3414eced",
+      "sha256": "289be772daa9cc53dccf8b1807b9d08b02f8edc3383f5e6bb387c4b3c6ddd6f2",
       "domains": [
         "123av.com",
         "sadie-shop.site"
@@ -93,7 +93,7 @@
     {
       "key": "book18",
       "name": "色文网",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "novel",
@@ -101,7 +101,7 @@
       "language": "zh",
       "description": "中文长篇与短篇小说，支持推荐、搜索、目录和正文阅读",
       "file": "plugins/book18/main.js",
-      "sha256": "a111e7da00f49a620acc084675e3a345fa67d548c38a5c094116d40f0ac43b1e",
+      "sha256": "dc967682720dfa38b4c95524eb6c5b092ba5da49f5fb5ff7447d900eb49f3ecf",
       "domains": [
         "www.book18.org"
       ],
@@ -112,7 +112,7 @@
     {
       "key": "cam4",
       "name": "CAM4",
-      "version": "1.1.0",
+      "version": "1.1.2",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -120,7 +120,7 @@
       "language": "en",
       "description": "公开直播间",
       "file": "plugins/cam4/main.js",
-      "sha256": "25828ebff6ae8c03a8b280bf435ec8493afeb41358a3a0b386e6bf53610d9a6d",
+      "sha256": "49b5fabc7b76ee59c50406f20f3309e3a3f280ea2d3500b899d929ca3452c01f",
       "domains": [
         "cam4.com"
       ],
@@ -131,15 +131,15 @@
     {
       "key": "camwhoresbay_recording",
       "name": "CamwhoresBay 亚洲录播",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
       "category": "recording",
       "language": "en",
-      "description": "韩国、日本与中国主播录播，支持搜索和 MP4 播放",
+      "description": "韩国、日本与中国主播录播，支持最新/热门/搜索、多清晰度 MP4/HLS 播放",
       "file": "plugins/camwhoresbay_recording/main.js",
-      "sha256": "1e791708c3b1831bb52d0979b18847308379ca18e2c2fd5c7c3fdcc7be01588e",
+      "sha256": "da79de4e1e894e76cfbc6ba753c73c10135387a94df2a56104b05f7048622d2e",
       "domains": [
         "camwhoresbay.com"
       ],
@@ -150,7 +150,7 @@
     {
       "key": "canovel",
       "name": "CA情色小说",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "novel",
@@ -158,7 +158,7 @@
       "language": "zh",
       "description": "中文短篇与分篇小说，支持搜索和正文阅读",
       "file": "plugins/canovel/main.js",
-      "sha256": "16d4e75cd9a819a530cf99e795bf68d1cdcdfb1ac4f810384847261b6866a1a2",
+      "sha256": "39222166fcf4998fe220c4fddaa968de3ce0093bea4cf3d59298e603e10e1431",
       "domains": [
         "canovel.com"
       ],
@@ -169,15 +169,15 @@
     {
       "key": "cool18",
       "name": "禁忌书屋",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "novel",
       "category": "novel",
       "language": "zh",
-      "description": "禁忌书屋小说版，支持精华、热门、分类、搜索与正文阅读",
+      "description": "禁忌书屋小说版，支持精华、热门、最新、分类、搜索与正文阅读",
       "file": "plugins/cool18/main.js",
-      "sha256": "c2d06f2b5f6d2515094e9a8bfc0f6d2e650334e8bd4bf9df25ba1d89d9db4aa0",
+      "sha256": "a442832ed9f7a53f88a29d3d6b68bce6646790a0ee862001d23166a25f75e9cb",
       "domains": [
         "www.cool18.com"
       ],
@@ -188,7 +188,7 @@
     {
       "key": "cosplaytele",
       "name": "CosplayTele",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "comic",
@@ -196,7 +196,7 @@
       "language": "en",
       "description": "Cosplay 写真图集，支持热门、角色搜索与整套阅读",
       "file": "plugins/cosplaytele/main.js",
-      "sha256": "4e8643ac70538bbd2951d6224c6828d3d1d8b30fb0240a3230cce16a4d3b1f55",
+      "sha256": "e2d44061dab399a0e8865704bf47101836f768aa357bd17d78062e57439f4b4b",
       "domains": [
         "cosplaytele.com"
       ],
@@ -207,15 +207,19 @@
     {
       "key": "danbooru",
       "name": "Danbooru",
-      "version": "1.1.0",
-      "minAppVersion": "3.0.0",
+      "version": "1.1.1",
+      "minAppVersion": "3.1.1",
       "maxAppVersion": null,
-      "type": "comic",
+      "type": "mixed",
+      "mediaTypes": [
+        "comic",
+        "video"
+      ],
       "category": "illustration",
       "language": "multi",
-      "description": "二次元图片图集，保留站内安全、擦边与 R18 分级",
+      "description": "二次元图片与短视频图集，支持站内分级与可选 API Key 认证",
       "file": "plugins/danbooru/main.js",
-      "sha256": "1182f969ba494c6e8d2ebfb9539c47f3c48528a083434ef27a539bc63e116ffa",
+      "sha256": "904ea35bc9eee403a54208eaa837d454f9562438b827530bd500e5e9708d32a1",
       "domains": [
         "donmai.us"
       ],
@@ -226,7 +230,7 @@
     {
       "key": "drama91",
       "name": "91短剧",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -234,7 +238,7 @@
       "language": "zh",
       "description": "AI短剧、漫剧与视频，支持推荐、分类、搜索和分集播放",
       "file": "plugins/drama91/main.js",
-      "sha256": "859301f15968244efe24f6368965301db19bb2e8e524975821f9943d6be66158",
+      "sha256": "924a82821956945115a119638222d0fcaa9649f2c74f537ce21c751dcff55602",
       "domains": [
         "91crdjai.com"
       ],
@@ -245,7 +249,7 @@
     {
       "key": "ehentai",
       "name": "E-Hentai",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "comic",
@@ -253,7 +257,7 @@
       "language": "multi",
       "description": "历史最悠久的画廊站，标签体系完善；登录后可切换里站 ExHentai，支持排行榜、标签搜索、原图解析、评论与收藏",
       "file": "plugins/ehentai/main.js",
-      "sha256": "d91b0d1db044d09dda0e18c21e7f2a2932697250f33c419dff98587c1430a370",
+      "sha256": "8f594e4baceb0e3d52f6b7b58d1e677f8da9a3faba7f1f703e253ac57fa679a0",
       "domains": [
         "e-hentai.org",
         "exhentai.org",
@@ -268,15 +272,15 @@
     {
       "key": "eporner",
       "name": "Eporner",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
       "category": "adult",
       "language": "en",
-      "description": "成人视频目录、搜索与多清晰度 MP4",
+      "description": "成人视频目录、搜索与多清晰度播放",
       "file": "plugins/eporner/main.js",
-      "sha256": "152a31faa794f402b40e238166d562753e5eb98724b99677883778af1f884fb4",
+      "sha256": "7b1ecb726d7aaaa0107db2457c210eebd8811773f8d99e952fa4d1839c9a276c",
       "domains": [
         "eporner.com"
       ],
@@ -287,7 +291,7 @@
     {
       "key": "eroasmr",
       "name": "EroASMR",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -295,7 +299,7 @@
       "language": "en",
       "description": "真人 ASMR 视频，支持浏览和搜索",
       "file": "plugins/eroasmr/main.js",
-      "sha256": "2d7d8ebcbe1738b6980a945222eca4d6d1cb28b444fa44a562808a420bee1ecb",
+      "sha256": "07eda7f60e2ddfde316f443c5b764a248363bd3e551d78e90f1560b29f0ea113",
       "domains": [
         "eroasmr.com"
       ],
@@ -306,15 +310,19 @@
     {
       "key": "fansly",
       "name": "Fansly",
-      "version": "1.1.0",
-      "minAppVersion": "3.0.0",
+      "version": "1.1.2",
+      "minAppVersion": "3.1.1",
       "maxAppVersion": null,
-      "type": "video",
+      "type": "mixed",
+      "mediaTypes": [
+        "video",
+        "comic"
+      ],
       "category": "shortvideo",
       "language": "en",
-      "description": "匿名可看公开短视频；敏感内容需登录，支持标签搜索、联想、评论与 MP4 播放",
+      "description": "支持公开短视频与图片帖；敏感/付费内容标注锁定，支持标签搜索、联想、评论与 MP4/HLS 播放",
       "file": "plugins/fansly/main.js",
-      "sha256": "4c52fa8c81b972b2a4b57a74f9fd78d4a79f53467283e7dda135ffa88eb75c0a",
+      "sha256": "84043225bc16ea8755f674960d91ac85d0110f467ede6f844fd5504b3fc43b4e",
       "domains": [
         "fansly.com"
       ],
@@ -325,7 +333,7 @@
     {
       "key": "feed51cg",
       "name": "51吃瓜网",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "minAppVersion": "3.1.1",
       "maxAppVersion": null,
       "type": "mixed",
@@ -337,7 +345,7 @@
       "language": "zh",
       "description": "吃瓜图文，支持分类、标签、搜索与视频",
       "file": "plugins/feed51cg/main.js",
-      "sha256": "f5b5f9cdd54404e0d6d6bfc56822b7976b8466209046b470afa1be156b404651",
+      "sha256": "5b534f70823b754a2a936776758d6dcb1a989b49fbef218577b2c33db855003d",
       "domains": [
         "51cg1.com"
       ],
@@ -348,7 +356,7 @@
     {
       "key": "feedheiliao",
       "name": "黑料网",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.1.1",
       "maxAppVersion": null,
       "type": "mixed",
@@ -360,7 +368,7 @@
       "language": "zh",
       "description": "吃瓜图文，支持分类、标签、搜索与视频",
       "file": "plugins/feedheiliao/main.js",
-      "sha256": "9c569abcbb4fabf215d2cf1fab3c1241cc6a5da039ffa7712614f347845c4d8a",
+      "sha256": "ee10c47e78a6b9a5c65b6296b43d0709f4f0b1bdb13ca47a868873e03ea75804",
       "domains": [
         "heiliao.com",
         "www.heiliao88.com",
@@ -377,7 +385,7 @@
     {
       "key": "feedmrds",
       "name": "每日大赛",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.1.1",
       "maxAppVersion": null,
       "type": "mixed",
@@ -389,7 +397,7 @@
       "language": "zh",
       "description": "吃瓜图文，支持分类、标签、搜索、视频与评论",
       "file": "plugins/feedmrds/main.js",
-      "sha256": "29db44e7d46a0c2f6673754e27b720aa01a1bd43caf7a975b2b83c48651d36db",
+      "sha256": "920165c18ac953664823cafb6b5e007c0fb7420d2ffa7c3533571c1137ccd04f",
       "domains": [
         "mrds66.com",
         "mrdsk.com",
@@ -404,7 +412,7 @@
     {
       "key": "fyptt",
       "name": "Fyptt",
-      "version": "1.1.0",
+      "version": "1.1.2",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -412,7 +420,7 @@
       "language": "en",
       "description": "竖屏短视频，支持连续播放和搜索",
       "file": "plugins/fyptt/main.js",
-      "sha256": "ee140384b36fd0f2773c2d5665fc0ef4e1f3136435f012c68e35c025d8f59811",
+      "sha256": "254bb5b68219c604ae59d836b092a8a2b6eebce00b22283bcc262a3d2b25e302",
       "domains": [
         "fyptt.to"
       ],
@@ -423,15 +431,19 @@
     {
       "key": "gelbooru",
       "name": "Gelbooru",
-      "version": "1.1.0",
-      "minAppVersion": "3.0.0",
+      "version": "1.1.1",
+      "minAppVersion": "3.1.1",
       "maxAppVersion": null,
-      "type": "comic",
+      "type": "mixed",
+      "mediaTypes": [
+        "comic",
+        "video"
+      ],
       "category": "illustration",
       "language": "en",
-      "description": "成人美图画廊，支持评分排序、搜索与原图",
+      "description": "成人美图与短视频画廊，支持评分排序、标签分组、搜索与原图/视频",
       "file": "plugins/gelbooru/main.js",
-      "sha256": "4a0ba481a033d1ce74950fcbcb7d0e53113075e606d3c495523a807dafa250fb",
+      "sha256": "f39902211034d548edd80ecb98876b71ad1129fe33e7a35de31a75ac4f07bdbb",
       "domains": [
         "gelbooru.com"
       ],
@@ -442,7 +454,7 @@
     {
       "key": "hanime",
       "name": "Hanime.tv",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -450,7 +462,7 @@
       "language": "en",
       "description": "里番目录、排行与搜索；支持应用内多清晰度播放",
       "file": "plugins/hanime/main.js",
-      "sha256": "29c42703e5b821c56324d20b5c6798859f5738434dd7cfe22222592f3f3baebe",
+      "sha256": "38a4de74f53bcc73af2ee8311f3c0c55fa6628dc25708199b1d8916ab47fbb8a",
       "domains": [
         "hanime.tv",
         "hanime-cdn.com",
@@ -463,7 +475,7 @@
     {
       "key": "hanime1",
       "name": "Hanime1",
-      "version": "1.4.0",
+      "version": "1.4.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -471,7 +483,7 @@
       "language": "zh",
       "description": "里番、泡面番与 3D 动画，支持多清晰度在线播放、评论、相关推荐、订阅内容、喜欢/稍后观看与播放清单（需过盾）",
       "file": "plugins/hanime1/main.js",
-      "sha256": "b53d50e1528762c851914751542b0a80aa033ebd46f5313787fdbff1d63ab415",
+      "sha256": "e09a169f877a4ff4649837ceb6e997f6c1d3533c315801d76a1ba4a3261e35a5",
       "domains": [
         "hanime1.me"
       ],
@@ -482,7 +494,7 @@
     {
       "key": "hentaiasmr",
       "name": "Hentai ASMR",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -490,7 +502,7 @@
       "language": "zh",
       "description": "中文配音与汉化同人音声，支持多轨音频播放",
       "file": "plugins/hentaiasmr/main.js",
-      "sha256": "4406f00dd3c812abdb47f7a0ba86c2bea97e8c683992757b6d5bae6c8764d348",
+      "sha256": "ab7c1a3dfbb9405497f479f7ee98eb64fc08036aff15d89d629971a2fde8de40",
       "domains": [
         "hentaiasmr.moe"
       ],
@@ -501,7 +513,7 @@
     {
       "key": "hentaihaven",
       "name": "HentaiHaven",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -509,7 +521,7 @@
       "language": "en",
       "description": "里番热门、搜索与 HLS 播放",
       "file": "plugins/hentaihaven/main.js",
-      "sha256": "d0c1411d4180b543ed56529137e52a3e21c399a9fbd56403a1a9d07eab319484",
+      "sha256": "9d870a499f976757b6fffd818a9e40395309309b636062ea5621874846670edc",
       "domains": [
         "hentaihaven.xxx"
       ],
@@ -520,7 +532,7 @@
     {
       "key": "huangdou",
       "name": "黄豆短剧",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -528,7 +540,7 @@
       "language": "zh",
       "description": "AI短剧与漫剧，支持分类、排行、搜索和分集播放",
       "file": "plugins/huangdou/main.js",
-      "sha256": "3d80540e69dd362269ede5ddc0a500e22dcd16585f4c78505514bbc8fbe6c80e",
+      "sha256": "a23d4c572ffd8cd3d85b54a358d919484bb4aa44fa620746ce1354e9a661f5a8",
       "domains": [
         "aihuangdou.com"
       ],
@@ -539,7 +551,7 @@
     {
       "key": "huangguo",
       "name": "黄果短剧",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -547,7 +559,7 @@
       "language": "zh",
       "description": "AI短剧与漫剧，支持分类、排行、搜索和分集播放",
       "file": "plugins/huangguo/main.js",
-      "sha256": "cce71d6b6a4ccaec42dc0d0d34ce21edd04f95058cab8a624f4dffde0021107c",
+      "sha256": "86e16dcc66b30cccf8812489bf97aab1556810a0170e0ffcf883f9854b7bd7ab",
       "domains": [
         "huangguoai.com"
       ],
@@ -558,7 +570,7 @@
     {
       "key": "iwara",
       "name": "Iwara",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -566,7 +578,7 @@
       "language": "en",
       "description": "动画与创作视频，支持热门、搜索、评论与多清晰度播放",
       "file": "plugins/iwara/main.js",
-      "sha256": "f1ce36dd254b35348ae34ad2e65fc882da87799455a87b67b0b75a5889972f7c",
+      "sha256": "9713b6ca76d71a2855fd8c2534bdd53aa8e6aed7f2cf964f36f699f376341f64",
       "domains": [
         "iwara.tv"
       ],
@@ -577,7 +589,7 @@
     {
       "key": "ixxx",
       "name": "iXXX",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -585,7 +597,7 @@
       "language": "en",
       "description": "综合成人视频搜索，常见来源优先原生播放，其他来源使用网页播放",
       "file": "plugins/ixxx/main.js",
-      "sha256": "8ef990f0ad5fbd76742e12c8bbb462a6366ace885386ceb21e47238eb4fa38ec",
+      "sha256": "60685bf0dcc2aa02dbd25e2ac2d74d6bdbfbddd493c13b6f294a91105eb87513",
       "domains": [
         "ixxx.com",
         "xh.partners",
@@ -629,7 +641,7 @@
     {
       "key": "jable",
       "name": "JableTV",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -637,7 +649,7 @@
       "language": "zh-Hant",
       "description": "JAV 视频，支持热门榜单、分类筛选、搜索、相关推荐与 HLS 播放（需过盾）",
       "file": "plugins/jable/main.js",
-      "sha256": "4599b34bd96d49ab95fd1c4d8a9cbe96db3da99c5e357ea4217720cad58d921a",
+      "sha256": "fc1ca2e5ee0437b29661e9951958a8a427f818e70db894903695b94413efce2b",
       "domains": [
         "jable.tv"
       ],
@@ -648,7 +660,7 @@
     {
       "key": "jasmr",
       "name": "JASMR",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -656,18 +668,18 @@
       "language": "ja",
       "description": "日语同人音声与视频，外挂字幕暂不可用",
       "file": "plugins/jasmr/main.js",
-      "sha256": "31bbed5aecb8bfc4ea71e976c7449b7341f3caeb64036e4738b485a5d26cd83e",
+      "sha256": "bdb585775762d1c13024f13455b8972d80592b95ddd8116b383dac241902a917",
       "domains": [
         "jasmr.net"
       ],
       "networkMode": "native",
       "vpnHint": true,
-      "accountType": null
+      "accountType": "cookies"
     },
     {
       "key": "koreanbj_recording",
       "name": "KoreanBJ.club 录播",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -675,7 +687,7 @@
       "language": "ko",
       "description": "韩国主播录播，支持热门、分页、搜索与原生播放",
       "file": "plugins/koreanbj_recording/main.js",
-      "sha256": "c51ee97a6cac80ef289fe78cd16a4d867ce524ab3ae6cca06a8f0573d9b19539",
+      "sha256": "03f441ac2300731215982e930dd6b5145847a895e589e90e596cdf3110fc3732",
       "domains": [
         "koreanbj.club",
         "io12379storege.xyz"
@@ -687,7 +699,7 @@
     {
       "key": "literotica",
       "name": "Literotica",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "novel",
@@ -695,7 +707,7 @@
       "language": "en",
       "description": "英文小说与系列故事，支持排行、分类、搜索、评论、相关推荐与完整正文分页",
       "file": "plugins/literotica/main.js",
-      "sha256": "7609c7c47f2e67265e7e61df24f9a8f2f1a49291f1213b0864603983e13cfc9d",
+      "sha256": "624c090408750fb085b983bf24eb0ba83d70d4b8c608be6b88c9b304463b319e",
       "domains": [
         "www.literotica.com",
         "search.literotica.com",
@@ -708,7 +720,7 @@
     {
       "key": "literotica_audio",
       "name": "Literotica Audio",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -716,7 +728,7 @@
       "language": "en",
       "description": "英语原创音声与有声故事，支持排行和搜索",
       "file": "plugins/literotica_audio/main.js",
-      "sha256": "01ef5c03aeef8d0cc178d5306af8066d12a7a52e1d80441ceb409025eada41d5",
+      "sha256": "08ef02f213d631cc8fa330e7669db19a7e739337d5e178b2c6892a052ad05448",
       "domains": [
         "literotica.com"
       ],
@@ -727,7 +739,7 @@
     {
       "key": "lushstories",
       "name": "Lush Stories",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "novel",
@@ -735,7 +747,7 @@
       "language": "en",
       "description": "英文小说社区，支持推荐、最新、分类、搜索与正文阅读",
       "file": "plugins/lushstories/main.js",
-      "sha256": "bc4ef472f957f7379e02dcd888baee52545362504ccc2928505b9c88645aa159",
+      "sha256": "edef0cf7b6f890ec8501098a147eea2b87fc2e4dc6648cb7769e5fb23748547e",
       "domains": [
         "www.lushstories.com"
       ],
@@ -746,7 +758,7 @@
     {
       "key": "missav",
       "name": "MissAV",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -754,7 +766,7 @@
       "language": "zh",
       "description": "真人成人视频，支持多清晰度 HLS 播放、分类筛选、相关推荐与原站收藏（需过盾）",
       "file": "plugins/missav/main.js",
-      "sha256": "e4666a4073c40cbeb0a9cc9703f11257bf9b215b302d8a1175f86901041eccdf",
+      "sha256": "e818b4a39765150423aed2f44dfdf4b547a96c78c067297677452d55f0849c11",
       "domains": [
         "missav.ai",
         "recombee.com"
@@ -766,7 +778,7 @@
     {
       "key": "myfans",
       "name": "myfans.jp",
-      "version": "1.1.0",
+      "version": "1.1.2",
       "minAppVersion": "3.1.1",
       "maxAppVersion": null,
       "type": "mixed",
@@ -778,7 +790,7 @@
       "language": "multi",
       "description": "myfans.jp 创作者精选、排行榜与搜索，支持公开图片、视频及视频预览播放",
       "file": "plugins/myfans/main.js",
-      "sha256": "2804216d73a61d7b3aa99b64b2d9d246b33c17e207669cec1e5dcfe188c1f671",
+      "sha256": "b1454bda419b6165816500c855ae0d2473842916c8cf3513c81e1b5ff057ca8a",
       "domains": [
         "myfans.jp",
         "api.myfans.jp",
@@ -786,12 +798,12 @@
       ],
       "networkMode": "native",
       "vpnHint": true,
-      "accountType": null
+      "accountType": "cookies"
     },
     {
       "key": "nhentai",
       "name": "nhentai",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "comic",
@@ -799,7 +811,7 @@
       "language": "multi",
       "description": "海量同人志，官方 API，支持标签语法与语言过滤",
       "file": "plugins/nhentai/main.js",
-      "sha256": "831f3ba871e2df29e6d8bc537fbd679344cbbfe7610faf5346b1378070492ecf",
+      "sha256": "ef2fbc4b1d68d80e25ec138528b5ac44c271ac1f25a7585d990b480900e307a6",
       "domains": [
         "nhentai.net",
         "nhentai.to",
@@ -813,7 +825,7 @@
     {
       "key": "nudecosplay",
       "name": "NudeCosplay",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "comic",
@@ -821,7 +833,7 @@
       "language": "en",
       "description": "Cosplay 写真图集，支持总热门、月热门与周热门",
       "file": "plugins/nudecosplay/main.js",
-      "sha256": "3d14c79d9ca9439e446b2d6ed7aa3833f0ce4d08efa6883ede74e9dbec7c9372",
+      "sha256": "a16a8beab564c66d806e4396a8e32b8ff3dbf555d7a21c40f86cbe67caf957c2",
       "domains": [
         "nudecosplay.biz"
       ],
@@ -832,7 +844,7 @@
     {
       "key": "pica",
       "name": "哔咔漫画",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "comic",
@@ -840,7 +852,7 @@
       "language": "zh",
       "description": "分区丰富的老牌漫画社区，支持多话连载（需要账号）",
       "file": "plugins/pica/main.js",
-      "sha256": "5cc76689f9bfbd4c3f914f0f3a93ef1eb34c96f44370806d64aff30fd3b17483",
+      "sha256": "4494a54d9620ec2aad20bca2155187950991714ecc0d8ed1cbca05c9f2d7814f",
       "domains": [
         "manhuabika.com",
         "picacomic.com",
@@ -854,15 +866,19 @@
     {
       "key": "pixibb",
       "name": "PixiBB",
-      "version": "1.1.0",
-      "minAppVersion": "3.0.0",
+      "version": "1.1.1",
+      "minAppVersion": "3.1.1",
       "maxAppVersion": null,
-      "type": "comic",
+      "type": "mixed",
+      "mediaTypes": [
+        "comic",
+        "video"
+      ],
       "category": "gallery",
       "language": "en",
       "description": "Cosplay 与写真图集，支持推荐、分类与搜索",
       "file": "plugins/pixibb/main.js",
-      "sha256": "47b230e1cf3eec9f4dc620eb38b63afbc62f8aba63fcff3dfdd5f319822f883a",
+      "sha256": "e0253f376ccc671bdc19154ca24ec4bd48dd5fd1b909900cd8e3e908da38b6ac",
       "domains": [
         "pixibb.com"
       ],
@@ -873,15 +889,19 @@
     {
       "key": "pixiv",
       "name": "Pixiv",
-      "version": "1.1.0",
-      "minAppVersion": "3.0.0",
+      "version": "1.1.2",
+      "minAppVersion": "3.1.1",
       "maxAppVersion": null,
-      "type": "comic",
-      "category": "other",
+      "type": "mixed",
+      "mediaTypes": [
+        "comic",
+        "novel"
+      ],
+      "category": "illustration",
       "language": "multi",
-      "description": "插画与漫画社区，支持个性化推荐、排行、搜索和多页原图阅读",
+      "description": "插画、漫画、动图与小说社区，支持个性化推荐、排行、搜索、收藏夹和多页原图阅读",
       "file": "plugins/pixiv/main.js",
-      "sha256": "86970e9aa6259bd5177dce7e5eaadf9b9006848f1279f317f02f29b5d58f096e",
+      "sha256": "94f0f9a96bef60af82f090b5432d448a0cd0e77179df2cc6448ac4bb06e48019",
       "domains": [
         "pixiv.net",
         "www.pixiv.net",
@@ -897,15 +917,15 @@
     {
       "key": "popkontv_recording",
       "name": "PopkonTV 录播",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
       "category": "recording",
       "language": "ko",
-      "description": "韩国主播录播，支持推荐、分页与 MP4 播放",
+      "description": "韩国主播录播，支持推荐、排序、分页与 MP4/HLS 播放",
       "file": "plugins/popkontv_recording/main.js",
-      "sha256": "97ab8454df47e6414ca31c3b956441544aa8f84c9ad1283ac60603bb674e6d0e",
+      "sha256": "d7f101b62bf3e348a3724c2a261dafb9e302482579b442b554fa6e9c4cd0affa",
       "domains": [
         "popkontv.com"
       ],
@@ -916,15 +936,15 @@
     {
       "key": "popkontv_shortvideo",
       "name": "PopkonTV 短视频",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
       "category": "shortvideo",
       "language": "ko",
-      "description": "韩国主播短视频，支持推荐、分页、评论与 MP4 播放",
+      "description": "韩国主播短视频，支持推荐、排序、分页、评论与 MP4/HLS 播放",
       "file": "plugins/popkontv_shortvideo/main.js",
-      "sha256": "9785261f30f74ef04a8248f67bbdf951fc5503c726ac9b3b3a009a9911279fca",
+      "sha256": "30c1a59444bf3bb525d50bf489741d65be5adf4c9eab9f59eabe98f0d8ed564d",
       "domains": [
         "popkontv.com"
       ],
@@ -935,26 +955,26 @@
     {
       "key": "porn91",
       "name": "91视频",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
       "category": "adult",
       "language": "zh",
-      "description": "成人视频社区，支持推荐、分类、搜索、评论和原画播放",
+      "description": "成人视频社区，支持推荐、分类、搜索、评论与原生/网页播放",
       "file": "plugins/porn91/main.js",
-      "sha256": "315aef2932b1d52bcb70c322c6409c5f38fbbfe076f8acbe41049909944fa8e6",
+      "sha256": "af2cf2dce9867991dc22c1999c0eb06c81731576574913e9839478482ed12af4",
       "domains": [
         "91porn.com"
       ],
       "networkMode": "browser",
       "vpnHint": true,
-      "accountType": null
+      "accountType": "cookies"
     },
     {
       "key": "pornhub",
       "name": "Pornhub",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -962,7 +982,7 @@
       "language": "en",
       "description": "综合成人视频，支持推荐、分类、搜索、评论和多清晰度播放",
       "file": "plugins/pornhub/main.js",
-      "sha256": "ba2931d2d2f976b3a59c1f0412a7ed5ed8b00e1be72c93636f774e75fbbc14be",
+      "sha256": "a63df0e3e36cb55c25ac50d804f0dc3bce6df4ba0c67908d74aea1159dab0bdf",
       "domains": [
         "pornhub.com"
       ],
@@ -973,7 +993,7 @@
     {
       "key": "pornpics",
       "name": "PornPics",
-      "version": "1.1.0",
+      "version": "1.1.2",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "comic",
@@ -981,7 +1001,7 @@
       "language": "en",
       "description": "国际写真图集，支持评分榜、热门、搜索与整套原图阅读",
       "file": "plugins/pornpics/main.js",
-      "sha256": "ac8444e03a270541bf717a8d6796789682fbf4ec0d6fcc8e825a016a70ac0be1",
+      "sha256": "57df42b207d9e1b2cd2fb3df1f89f60a85be864f48199d3f3812828e56f9fa9b",
       "domains": [
         "pornpics.com"
       ],
@@ -992,7 +1012,7 @@
     {
       "key": "reddit",
       "name": "红迪",
-      "version": "1.1.0",
+      "version": "1.1.2",
       "minAppVersion": "3.1.1",
       "maxAppVersion": null,
       "type": "mixed",
@@ -1004,7 +1024,7 @@
       "language": "multi",
       "description": "Reddit 推荐、热门、搜索与帖子浏览，支持图文、视频与 RedGifs 嵌入播放（需登录）",
       "file": "plugins/reddit/main.js",
-      "sha256": "732934bf26411287a155fa2bd3aa43a331036dd899e789f40a71ffcb53e7d474",
+      "sha256": "0e6ebe674322b3861f3c4bb39bd897ed13322517ee72a5b94f4a95a0242066d4",
       "domains": [
         "reddit.com",
         "www.reddit.com",
@@ -1021,15 +1041,15 @@
     {
       "key": "redgifs",
       "name": "RedGifs",
-      "version": "1.1.0",
+      "version": "1.1.2",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
       "category": "shortvideo",
       "language": "en",
-      "description": "短视频热门、搜索与 MP4 播放",
+      "description": "短视频热门、作者/标签搜索与 MP4 播放",
       "file": "plugins/redgifs/main.js",
-      "sha256": "48f946a3f400469adbe1d29ebdc6ae830cc11f39f064e5bca05db89f0384c2a6",
+      "sha256": "832c05dac66e795388c868dc24c5a0696247138bc5a072f3b1ac4424fe07b0ad",
       "domains": [
         "redgifs.com"
       ],
@@ -1040,7 +1060,7 @@
     {
       "key": "rouvideo",
       "name": "肉视频",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -1048,7 +1068,7 @@
       "language": "zh",
       "description": "成人视频库，支持分类、搜索与网页播放",
       "file": "plugins/rouvideo/main.js",
-      "sha256": "e18cace6d324fccc741357aec52f6246bfca804fb87bc6beedb0caabf233e5ea",
+      "sha256": "6ab1d01f9984d889e54555df5c0e7131e8e7e80c741501c8974993ca29cde856",
       "domains": [
         "rou.video"
       ],
@@ -1059,7 +1079,7 @@
     {
       "key": "rouvideo-drama",
       "name": "肉视频短剧",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -1067,7 +1087,7 @@
       "language": "zh",
       "description": "AI短剧，支持推荐、搜索和分集网页播放",
       "file": "plugins/rouvideo-drama/main.js",
-      "sha256": "470d5baab19e99e3b43742be1ba146cc97b411865b625277cd900c8c4c64f308",
+      "sha256": "62c7786774ce999eaa04a0f289361b409066cba20241cb06bf3d688f85b8fed4",
       "domains": [
         "rou.video"
       ],
@@ -1078,7 +1098,7 @@
     {
       "key": "rule34video",
       "name": "Rule34Video",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -1086,7 +1106,7 @@
       "language": "en",
       "description": "同人动画与游戏角色短片，支持评分榜、搜索和多清晰度 MP4",
       "file": "plugins/rule34video/main.js",
-      "sha256": "454d4e110b1fab9f6120eff71f7d2ca3c3edc2d5a8f5032f2bf84f465c593d10",
+      "sha256": "be4c711b87bfc1723dedd8b09ecb5ea5e241c61ae15db2ce4b126a5cc3064a47",
       "domains": [
         "rule34video.com"
       ],
@@ -1097,7 +1117,7 @@
     {
       "key": "shorties",
       "name": "Pornhub Shorties",
-      "version": "1.1.0",
+      "version": "1.1.2",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -1105,7 +1125,7 @@
       "language": "en",
       "description": "竖屏短视频推荐，上下滑动连续播放",
       "file": "plugins/shorties/main.js",
-      "sha256": "6b9c032bfddf18286949146e8a0c28cc6cf8e7fea08050d0637c6b6bf0ec30e2",
+      "sha256": "26c2f648ec2dd751b48f18b89c4a1953abfe495dfaa598b138b0ea94791fd535",
       "domains": [
         "pornhub.com"
       ],
@@ -1116,7 +1136,7 @@
     {
       "key": "sinparty",
       "name": "SinParty",
-      "version": "1.1.0",
+      "version": "1.1.2",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -1124,7 +1144,7 @@
       "language": "en",
       "description": "自营公开直播间",
       "file": "plugins/sinparty/main.js",
-      "sha256": "fb1a777b1f972769156ec732635954b3a5440605d856ba7edc612a3ad46d7b19",
+      "sha256": "21adec0cfff921f439dec58491ebf157128a902c6930b25d4d1103227e23b524",
       "domains": [
         "sinparty.com"
       ],
@@ -1135,75 +1155,76 @@
     {
       "key": "soop",
       "name": "SOOP",
-      "version": "1.1.0",
+      "version": "1.1.2",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
       "category": "live",
       "language": "ko",
-      "description": "韩国性感舞蹈与比基尼直播，按原站标签筛选",
+      "description": "韩国 SOOP 直播间，支持搜索、排序与账号登录观看受限房间",
       "file": "plugins/soop/main.js",
-      "sha256": "fbe97d578a73e17c9df54f747c5e1f638fb330e9b6f4b50cf4a502ae25899d54",
+      "sha256": "b96306b60e0ead506c9ab0ad80db1b719966d7dc0a9a2afa4f113d1304ca6b84",
       "domains": [
         "sooplive.co.kr",
-        "sooplive.com"
+        "sooplive.com",
+        "login.sooplive.com"
       ],
       "networkMode": "native",
       "vpnHint": true,
-      "accountType": null
+      "accountType": "cookies"
     },
     {
       "key": "soop_recording",
       "name": "SOOP 录播",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
       "category": "recording",
       "language": "ko",
-      "description": "韩国性感舞蹈与比基尼录播，按原站标签筛选",
+      "description": "韩国主播录播，支持标签列表、时间与排序筛选、登录查看 19+/订阅内容",
       "file": "plugins/soop_recording/main.js",
-      "sha256": "7720a4f46cdc4b108c9317be08529959be010640a1e54b9013a20aa5f9462eb2",
+      "sha256": "070b17fa9da9f8f9eb2a35f35c23ae7eb9662a92a254445b89c8d735e699892e",
       "domains": [
         "sooplive.co.kr",
         "sooplive.com"
       ],
       "networkMode": "native",
       "vpnHint": true,
-      "accountType": null
+      "accountType": "cookies"
     },
     {
       "key": "soop_shortvideo",
       "name": "SOOP 短视频",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
       "category": "shortvideo",
       "language": "ko",
-      "description": "韩国性感舞蹈与比基尼短视频，按原站标签筛选，支持搜索、评论与 HLS 播放",
+      "description": "韩国主播短视频，支持搜索、时间与排序筛选、评论、登录查看 19+/订阅内容与 HLS 播放",
       "file": "plugins/soop_shortvideo/main.js",
-      "sha256": "59bfd33e6c9877edd3945fb94133f90df924a5a0e767510f3260356bd12310a6",
+      "sha256": "fbb664d7bec9d54d2e5910fbb7b11b37afe4033602f50c4260ba3a7ea7bd9aed",
       "domains": [
         "sooplive.co.kr",
         "sooplive.com"
       ],
       "networkMode": "native",
       "vpnHint": true,
-      "accountType": null
+      "accountType": "cookies"
     },
     {
       "key": "spankbang",
       "name": "SpankBang",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
       "category": "adult",
       "language": "en",
-      "description": "综合成人视频，支持推荐、标签分类、搜索、评论与多清晰度 MP4",
+      "description": "综合成人视频，支持推荐、标签分类、搜索、评论与多清晰度播放",
       "file": "plugins/spankbang/main.js",
-      "sha256": "e0d007ada00a7b8641780fe6628c39b08dd159891f8df585723a43dc810b92d5",
+      "sha256": "8d3f61530440eba8558a142388812b639578e016a75eff1a8266c186a10c26de",
       "domains": [
         "spankbang.com"
       ],
@@ -1214,7 +1235,7 @@
     {
       "key": "storiesonline",
       "name": "StoriesOnline",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "novel",
@@ -1222,9 +1243,10 @@
       "language": "en",
       "description": "英文长短篇与连载小说，支持推荐、排行、分类、搜索与章节目录；部分正文需要登录",
       "file": "plugins/storiesonline/main.js",
-      "sha256": "bba678ab876d2c6ab48d107631da6303c01f28c26b567732a5bbe48e514723d0",
+      "sha256": "f0778c671253fb45532dc7cdecf89334b07ba990c6cabe86e8ecd941bd8897e0",
       "domains": [
-        "storiesonline.net"
+        "storiesonline.net",
+        "login.wlpc.com"
       ],
       "networkMode": "native",
       "vpnHint": true,
@@ -1233,7 +1255,7 @@
     {
       "key": "story69",
       "name": "69成人小说网",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "novel",
@@ -1241,7 +1263,7 @@
       "language": "zh-Hant",
       "description": "中文短篇小说，支持最新与分类阅读；站点无有效搜索",
       "file": "plugins/story69/main.js",
-      "sha256": "a7de50d21fe445ed8063b443a6b90993b8d3f5afab85f845b56a77323fda08ca",
+      "sha256": "411a5bdb5c40ab9ea48f8406c737261a4da519df40fafee638de473ed0b65e96",
       "domains": [
         "69story.com"
       ],
@@ -1252,15 +1274,15 @@
     {
       "key": "stripchat_asia",
       "name": "Stripchat 亚洲直播",
-      "version": "1.1.0",
+      "version": "1.2.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
       "category": "live",
-      "language": "en",
-      "description": "中国与亚洲公开直播间",
+      "language": "zh",
+      "description": "Stripchat 亚洲与全球公开直播间，支持语言/频道/标签/排序筛选、搜索、相关推荐与多画质线路",
       "file": "plugins/stripchat_asia/main.js",
-      "sha256": "7286c96de10b425eca84e23df6dffaea7e23327308267019a82ce52bc1a66421",
+      "sha256": "7724f09c2032aae7721a1b539967da8509d4fe5427dc6f5d226adcf82944f901",
       "domains": [
         "stripchat.com"
       ],
@@ -1271,7 +1293,7 @@
     {
       "key": "supjav",
       "name": "SupJav",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -1279,7 +1301,7 @@
       "language": "zh",
       "description": "JAV 视频，支持热门、中文字幕、无码分类、搜索与多线路 HLS 播放（需过盾）",
       "file": "plugins/supjav/main.js",
-      "sha256": "8a48712cdd78da9f6692d14a9707bebd48122e244a7e0cb02478637b14d1f0f5",
+      "sha256": "f9f49c2dde7c7481b7a7a326ace8687dfdcc8dd4e43c0b9522630494ba14a0aa",
       "domains": [
         "supjav.com",
         "lk1.supremejav.com",
@@ -1305,15 +1327,15 @@
     {
       "key": "swag_shortvideo",
       "name": "SWAG 短视频",
-      "version": "1.1.0",
+      "version": "1.1.2",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
       "category": "shortvideo",
       "language": "zh-Hant",
-      "description": "台湾与日本成人短视频，支持推荐流与 AES-128 HLS 原生播放",
+      "description": "SWAG 短视频，支持全部推荐流与 MP4 / AES-128 HLS 原生播放",
       "file": "plugins/swag_shortvideo/main.js",
-      "sha256": "81d806ffc54a1ea4a87e8e22bbb832813624dfe008e80ea0510a2e966083dd94",
+      "sha256": "53ecccbdbeb3e0de74767d2c4fed0610cb907ee75518b1706cb165f7e64280c5",
       "domains": [
         "swag.live"
       ],
@@ -1324,15 +1346,15 @@
     {
       "key": "thumbzilla",
       "name": "Thumbzilla",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
       "category": "adult",
       "language": "en",
-      "description": "成人视频，支持热门、搜索和多清晰度 MP4 播放",
+      "description": "成人视频，支持热门、搜索和多清晰度播放",
       "file": "plugins/thumbzilla/main.js",
-      "sha256": "8b59e53ff106b398a990c3a66dd753fd0a3517cd92659e9cc6df0ae17993914d",
+      "sha256": "1de4340bb04f4dc84ec272d60a7ac8f0b1c77c2412174712ca04b4b4e33b2932",
       "domains": [
         "thumbzilla.com"
       ],
@@ -1343,7 +1365,7 @@
     {
       "key": "tikporn",
       "name": "Tik.porn",
-      "version": "1.1.0",
+      "version": "1.1.2",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -1351,7 +1373,7 @@
       "language": "en",
       "description": "竖屏短视频推荐，支持连续播放和搜索",
       "file": "plugins/tikporn/main.js",
-      "sha256": "8e26a9f873e0464cc031261d829ea5ec6ca8ddc0c57c6193c580a379751e268d",
+      "sha256": "72b1fabd512bd5413039fc14a6c06626438d373316d5b6b851f623519bbaefa6",
       "domains": [
         "tik.porn"
       ],
@@ -1362,7 +1384,7 @@
     {
       "key": "tubesafari",
       "name": "TubeSafari",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -1370,7 +1392,7 @@
       "language": "en",
       "description": "综合成人视频搜索，常见来源优先原生播放，其他来源使用网页播放",
       "file": "plugins/tubesafari/main.js",
-      "sha256": "dc41108ca1bc96a959e09a1a7a58180d594899a8b7a150da3d7c3194231b9c46",
+      "sha256": "9b16b5e37093ed409be5d1a4b8b377ca34ae79505b1986665143cf1b273709a2",
       "domains": [
         "tubesafari.com",
         "xhcdn.com",
@@ -1396,7 +1418,7 @@
     {
       "key": "twitter",
       "name": "推特（X）",
-      "version": "1.1.0",
+      "version": "1.1.2",
       "minAppVersion": "3.1.1",
       "maxAppVersion": null,
       "type": "mixed",
@@ -1406,9 +1428,9 @@
       ],
       "category": "other",
       "language": "multi",
-      "description": "推特（X）推荐、图集、视频集与搜索，支持图文、视频、评论及点赞/收藏互动（需登录）",
+      "description": "推特（X）推荐、关注、图集、视频集与搜索，支持图文、视频、评论及点赞/收藏互动（需登录）",
       "file": "plugins/twitter/main.js",
-      "sha256": "944be3888a895ed170a84450a5690ee0cf53e17f267c10efdc89460c013686ab",
+      "sha256": "befcd922c8c54c6bd49bf5f9abd2b148e15b763f22dfaf2a0c028f712ad56821",
       "domains": [
         "x.com",
         "twitter.com",
@@ -1425,7 +1447,7 @@
     {
       "key": "wnacg",
       "name": "绅士漫画",
-      "version": "1.2.0",
+      "version": "1.2.2",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "comic",
@@ -1433,7 +1455,7 @@
       "language": "multi",
       "description": "汉化漫画与图集，支持 18 分类、多话合集、自动切换线路与原站书架收藏",
       "file": "plugins/wnacg/main.js",
-      "sha256": "746a3bf4fcf287f27b34ebf16e7eb9b07a63a65ddac42d0fbd737586e25d4c6b",
+      "sha256": "70c1a1d7ad14011eebea4da968bcfac75410435629e157a986a88174481b949f",
       "domains": [
         "wnacg.com",
         "wnacg.ru",
@@ -1450,7 +1472,7 @@
     {
       "key": "xhamster",
       "name": "xHamster",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -1458,7 +1480,7 @@
       "language": "en",
       "description": "综合成人视频，支持推荐、最新、搜索与播放（原生/网页播放兜底）",
       "file": "plugins/xhamster/main.js",
-      "sha256": "5bb9133bc3ad62fa4da94efd5e01e1de0cb7228c08fbdf822894aeb22877c53c",
+      "sha256": "7d34ecb04ebae4be94af011d9a4ef0a63a83f4080a63f3e37ece6f16365f6c1d",
       "domains": [
         "xhamster.com"
       ],
@@ -1469,7 +1491,7 @@
     {
       "key": "xiuren",
       "name": "秀人网",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "comic",
@@ -1477,7 +1499,7 @@
       "language": "zh-Hans",
       "description": "工作室写真图集，支持热门、模特搜索与整套阅读",
       "file": "plugins/xiuren/main.js",
-      "sha256": "44227345fa98e8b2126f6bd991f42cb62ebbf33e836a80dce412775e32405011",
+      "sha256": "00952cd0734b75ff7c582d43c6d6f10fe4ff4808fba10fc1188e95db91b746d0",
       "domains": [
         "xiuren.biz"
       ],
@@ -1488,7 +1510,7 @@
     {
       "key": "xlovecam",
       "name": "XloveCam",
-      "version": "1.1.0",
+      "version": "1.1.2",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -1496,7 +1518,7 @@
       "language": "en",
       "description": "公开直播间",
       "file": "plugins/xlovecam/main.js",
-      "sha256": "3bb78be4469bac822252601fca0f6f13915af54a9ddac0d3d301b9a028df4584",
+      "sha256": "d7254f073a90666523c939c8eadc1b9ac20879eb362f6c1235113b849a49feb3",
       "domains": [
         "xlovecam.com"
       ],
@@ -1507,7 +1529,7 @@
     {
       "key": "xvideos",
       "name": "XVideos",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "video",
@@ -1515,7 +1537,7 @@
       "language": "en",
       "description": "综合成人视频，支持排行、标签分类、搜索、评论和高清播放",
       "file": "plugins/xvideos/main.js",
-      "sha256": "16f5afb376d43148bad928005f76185707ab1b3d345d54d31b06b5649ac05102",
+      "sha256": "efb4c440a911ec31a0e0818365f430bb84b59edddd2c6491f7878ed8f8dd0375",
       "domains": [
         "xvideos.com"
       ],
@@ -1526,7 +1548,7 @@
     {
       "key": "yandere",
       "name": "yande.re",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "minAppVersion": "3.0.0",
       "maxAppVersion": null,
       "type": "comic",
@@ -1534,7 +1556,7 @@
       "language": "en",
       "description": "成人插画图库，支持评分排序、搜索与原图",
       "file": "plugins/yandere/main.js",
-      "sha256": "3037a813210ea5069f551092d4e0f880f9c7d5ae74443b521dccfc3930ac79f7",
+      "sha256": "94e650a6edf8342b0752c1118a8e8b4da96b5bc1004fa7c23b9cd772b2012279",
       "domains": [
         "yande.re"
       ],

@@ -110,6 +110,9 @@
 
       const img = card.selectFirst('.pic_box img');
       const rawCover = img ? (img.attr('data-original') || img.attr('src')) : '';
+      const imgW = Number(img && img.attr('width'));
+      const imgH = Number(img && img.attr('height'));
+      const coverAspect = imgW > 0 && imgH > 0 ? imgW / imgH : undefined;
       const infoEl = card.selectFirst('.info_col');
       const infoText = infoEl ? infoEl.text() : '';
       const pagesMatch = infoText.match(/(\d+)\s*[張张][圖图]片/);
@@ -123,6 +126,7 @@
         id,
         title: Jmlis.utils.collapseWhitespace(link.text()),
         cover: imageUrl(rawCover, origin),
+        coverAspect,
         pages: pagesMatch ? Number(pagesMatch[1]) : undefined,
         uploaded: dateMatch ? dateMatch[0] : '',
         category,
@@ -310,7 +314,7 @@
 
   function parseSlideFavInfo(body) {
     const text = String(body || '');
-    const info = { logged: false, fav: false, folders: [] };
+    const info = { logged: false, fav: false, folders: [], activeFolderId: null };
     const cfgMatch = text.match(/window\.mReader\.cfg\s*=\s*\{([\s\S]*?)\}\s*;/);
     if (cfgMatch) {
       const src = cfgMatch[1];
@@ -328,6 +332,9 @@
       seen.add(id);
       const name = stripHtmlText(m[0]);
       info.folders.push({ id, name: name || `收藏夹 ${id}` });
+      if (!info.activeFolderId && /\b(?:active|selected|checked|on)\b/.test(m[0])) {
+        info.activeFolderId = id;
+      }
     }
     if (!info.folders.length) {
       const altRe = /data-favcid="([^"]+)"[^>]*>([\s\S]*?)<\/(?:div|li|a|button)>/g;
@@ -340,6 +347,29 @@
       }
     }
     return info;
+  }
+
+  function parseFavPageFolders(doc) {
+    const folders = [];
+    const seen = new Set();
+    const push = (rawId, rawName) => {
+      const id = String(rawId || '').trim();
+      if (!id || !/^\d+$/.test(id) || seen.has(id)) return;
+      seen.add(id);
+      const name = Jmlis.utils.collapseWhitespace(rawName || '');
+      folders.push({ id, name: name || `收藏夹 ${id}` });
+    };
+    for (const opt of doc.select('select[name="favc_id"] option, select[name="c"] option, select.fav_select option')) {
+      push(opt.attr('value'), opt.text());
+    }
+    if (!folders.length) {
+      for (const a of doc.select('a[href*="users-users_fav"]')) {
+        const href = String(a.attr('href') || '');
+        const m = href.match(/users-users_fav(?:-page-\d+)?-c-(\d+)\.html/) || href.match(/[?&]c=(\d+)/);
+        if (m) push(m[1], a.text());
+      }
+    }
+    return folders;
   }
 
   function maxPageFromPaginator(doc) {
@@ -355,7 +385,7 @@
     apiVersion: 1,
     key: 'wnacg',
     name: '绅士漫画',
-    version: '1.2.0',
+    version: '1.2.2',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'doujin',
@@ -366,8 +396,6 @@
     domains: ['wnacg.com', 'wnacg.ru', 'wn001.cfd', 'wn002.cfd', 'wn10.cfd', 'wnacg01.link', 'wnacg02.link'],
     account: {
       type: 'cookies',
-      title: '站点账号（可选，登录后可访问原站书架与收藏）',
-      required: false,
       loginUrl: 'https://www.wnacg.com/users-login.html',
       cookieUrl: 'https://www.wnacg.com/',
       requiredCookies: [],
@@ -452,32 +480,6 @@
       this.origins = merged;
       this.pageCache = new Map();
       this.pageRequests = new Map();
-      const savedFavMap = await this.store.get('fav_id_map');
-      this.favIdMap = (savedFavMap && typeof savedFavMap === 'object' && !Array.isArray(savedFavMap))
-        ? Object.assign({}, savedFavMap)
-        : {};
-    },
-
-    async _ensureFavIdMap() {
-      if (this.favIdMap && typeof this.favIdMap === 'object') return this.favIdMap;
-      const saved = await this.store.get('fav_id_map');
-      this.favIdMap = (saved && typeof saved === 'object' && !Array.isArray(saved))
-        ? Object.assign({}, saved)
-        : {};
-      return this.favIdMap;
-    },
-
-    async _saveFavIdMap(map) {
-      const keys = Object.keys(map);
-      if (keys.length > 500) {
-        const keep = keys.slice(keys.length - 500);
-        const trimmed = {};
-        for (const k of keep) trimmed[k] = map[k];
-        this.favIdMap = trimmed;
-      } else {
-        this.favIdMap = map;
-      }
-      try { await this.store.set('fav_id_map', this.favIdMap); } catch (_) {}
     },
 
     async refreshOrigins() {
@@ -632,7 +634,7 @@
         } else if (/^tag:/i.test(query)) {
           const tag = query.slice(4).trim().replace(/^"(.*)"$/, '$1');
           if (!tag) return { items: [], page, hasNext: false };
-          path = `/albums-index-page-${page}-tag-${encodeURIComponent(tag)}.html`;
+          path = `/search/index.php?q=*&f=_all&s=${sort}&syn=yes&tag=${encodeURIComponent(tag)}&p=${page}`;
         } else {
           path = `/search/?q=${encodeURIComponent(query)}&f=_all&s=${sort}&syn=yes&p=${page}`;
         }
@@ -696,8 +698,13 @@
         : [];
 
       const coverEl = doc.selectFirst('.uwthumb img');
+      const detailW = Number(coverEl && coverEl.attr('width'));
+      const detailH = Number(coverEl && coverEl.attr('height'));
+      const coverAspect = detailW > 0 && detailH > 0 ? detailW / detailH : undefined;
       const descEl = doc.selectFirst('.uwconn p');
-      const uploaderEl = doc.selectFirst('.uwuinfo a[href*="albums-user"]');
+      const uploaderEl = doc.selectFirst('.uwuinfo a[href*="albums-user"], .uwuinfo p');
+      const uploader = uploaderEl ? Jmlis.utils.collapseWhitespace(uploaderEl.text()) : '';
+      const authorSearch = uploader ? { keyword: uploader } : undefined;
 
       let isFavorited = null;
       let favoriteFolderId = null;
@@ -709,8 +716,8 @@
         if (slideRes && slideRes.status >= 200 && slideRes.status < 300) {
           const info = parseSlideFavInfo(String(slideRes.body || ''));
           isFavorited = info.fav;
-          if (info.fav && info.folders.length === 1) {
-            favoriteFolderId = info.folders[0].id;
+          if (info.fav && info.folders.length > 0) {
+            favoriteFolderId = info.activeFolderId || info.folders[0].id;
           }
         }
       } catch (_) {}
@@ -719,15 +726,18 @@
         id,
         title: heading ? heading.text() : id,
         url: `${origin}/photos-index-aid-${id}.html`,
-        cover: coverEl ? imageUrl(coverEl.attr('src'), origin) : '',
+        cover: coverEl ? imageUrl(coverEl.attr('data-original') || coverEl.attr('src'), origin) : '',
+        coverAspect,
         category,
         language: languageOf(category),
         pages: pagesMatch ? Number(pagesMatch[1]) : undefined,
         chapters,
         singleChapterId: chapters ? null : id,
-        authors: [],
+        authors: uploader ? [uploader] : [],
+        author: uploader ? { name: uploader, search: authorSearch } : undefined,
+        authorSearch,
         description: descEl ? descEl.text().replace(/^簡介：/, '').trim() : '',
-        uploader: uploaderEl ? uploaderEl.text() : '',
+        uploader,
         tags,
         isFavorited,
         favoriteFolderId,
@@ -885,6 +895,13 @@
       return { loggedIn: false };
     },
 
+    async logout() {
+      try { await this.cookies.clear(); } catch (_) {}
+      if (this.pageCache) this.pageCache.clear();
+      if (this.pageRequests) this.pageRequests.clear();
+      return { ok: true };
+    },
+
     async favoriteFolders() {
       const candidates = this._candidateOrigins(true);
       let lastError = null;
@@ -893,18 +910,47 @@
         if (!(await this._hasCookiesFor(origin))) continue;
         checkedAny = true;
         try {
-          const res = await this.http.get(`${origin}/photos-slide-aid-210814.html`, {
+          const favRes = await this.http.get(`${origin}/users-users_fav.html`, {
             timeout: 6000,
             retries: 1,
             headers: { Referer: `${origin}/` },
           });
-          this.http.ensureOk(res);
-          const body = String(res.body || '');
-          const info = parseSlideFavInfo(body);
-          if (!info.logged) throw Jmlis.error('LOGIN_REQUIRED', '请先登录绅士漫画账号');
+          this.http.ensureOk(favRes);
+          const favBody = String(favRes.body || '');
+          assertLoggedIn(favBody, favRes.url || origin);
+          const favDoc = await Jmlis.html.parse(favBody);
+          const parsedFolders = parseFavPageFolders(favDoc);
+          if (parsedFolders.length > 0) {
+            this.origins = [origin, ...(this.origins || ORIGINS).filter((o) => o !== origin)];
+            try { await this.store.set('origin', origin); } catch (_) {}
+            return parsedFolders;
+          }
+
+          // 页面无书架下拉时，动态从首页提取最新有效 aid 访问其 slide 页。
+          const homeRes = await this.http.get(`${origin}/`, {
+            timeout: 6000,
+            retries: 1,
+            headers: { Referer: `${origin}/` },
+          });
+          this.http.ensureOk(homeRes);
+          const aidMatch = String(homeRes.body || '').match(/\/photos-index-aid-(\d+)\.html/);
+          if (aidMatch && aidMatch[1]) {
+            const slideRes = await this.http.get(`${origin}/photos-slide-aid-${aidMatch[1]}.html`, {
+              timeout: 6000,
+              retries: 1,
+              headers: { Referer: `${origin}/` },
+            });
+            this.http.ensureOk(slideRes);
+            const info = parseSlideFavInfo(String(slideRes.body || ''));
+            if (!info.logged) throw Jmlis.error('LOGIN_REQUIRED', '请先登录绅士漫画账号');
+            this.origins = [origin, ...(this.origins || ORIGINS).filter((o) => o !== origin)];
+            try { await this.store.set('origin', origin); } catch (_) {}
+            return info.folders;
+          }
+
           this.origins = [origin, ...(this.origins || ORIGINS).filter((o) => o !== origin)];
           try { await this.store.set('origin', origin); } catch (_) {}
-          return info.folders;
+          return [];
         } catch (err) {
           if (err && err.code === 'LOGIN_REQUIRED') { lastError = err; continue; }
           lastError = err;
@@ -922,8 +968,6 @@
       return this.request(path, async (body, origin, resUrl) => {
         assertLoggedIn(body, resUrl);
         const doc = await Jmlis.html.parse(body);
-        const favMap = await this._ensureFavIdMap();
-        let mapDirty = false;
         const items = [];
         for (const card of doc.select('div.asTB')) {
           const link = card.selectFirst('p.l_title a[href]');
@@ -937,12 +981,6 @@
           const uploaded = timeEl
             ? Jmlis.utils.collapseWhitespace(timeEl.text().replace(/創建時間[：:]|创建时间[：:]/, ''))
             : '';
-          const delEl = card.selectFirst('p.alopt a[onclick]');
-          const delMatch = delEl ? String(delEl.attr('onclick') || '').match(/del-id-(\d+)/) : null;
-          if (delMatch) {
-            favMap[aid] = delMatch[1];
-            mapDirty = true;
-          }
           items.push({
             id: aid,
             title: Jmlis.utils.collapseWhitespace(link.text()),
@@ -950,7 +988,6 @@
             uploaded,
           });
         }
-        if (mapDirty) await this._saveFavIdMap(favMap);
         const totalPages = maxPageFromPaginator(doc);
         const pi = pageInfo(doc, origin, page);
         const out = {
@@ -992,9 +1029,6 @@
             }
             const out = parseFavResponse(body);
             if (out.ret === true) {
-              const map = await this._ensureFavIdMap();
-              delete map[aid];
-              await this._saveFavIdMap(map);
               return { ok: true, favorited: true };
             }
             if (out.ret === false) throw favErrorFromMessage(out.message, '加入原站书架失败');
@@ -1018,9 +1052,6 @@
           }
           const out = parseFavResponse(body);
           if (out.ret === true) {
-            const map = await this._ensureFavIdMap();
-            delete map[aid];
-            await this._saveFavIdMap(map);
             return { ok: true, favorited: false };
           }
           throw favErrorFromMessage(out.message, '取消原站收藏失败');

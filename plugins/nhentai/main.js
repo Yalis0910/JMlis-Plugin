@@ -2,7 +2,7 @@
  * nhentai plugin for JMlis (apiVersion: 1).
  * Official v2 anonymous API:
  *   GET  /api/v2/search?query=&sort=&page=   (25 per page, empty query -> "*")
- *   GET  /api/v2/galleries/{id} | /galleries/{id}/comments | /galleries/random | /cdn
+ *   GET  /api/v2/galleries/{id} | /galleries/{id}/comments | /galleries/{id}/related | /cdn
  *   POST /api/v2/tags/search
  * Images come from i*.nhentai.net (thumbs from t*.nhentai.net) with Referer: https://nhentai.net/.
  */
@@ -10,6 +10,13 @@
   const HOME = 'https://nhentai.net';
   const API = 'https://nhentai.net/api/v2';
   const LANGUAGE_TAGS = { 29963: '中文', 6346: '日文', 12227: '英文' };
+  const LANGUAGE_NAME_LABELS = {
+    chinese: '中文',
+    japanese: '日文',
+    english: '英文',
+    korean: '韩文',
+    translated: '翻译',
+  };
   const TAG_TYPES = ['tag', 'artist', 'character', 'parody', 'group', 'language', 'category'];
   const TAG_GROUPS = [
     ['parody', '原作'],
@@ -44,6 +51,7 @@
         { value: 'chinese', label: '中文' },
         { value: 'japanese', label: '日文' },
         { value: 'english', label: '英文' },
+        { value: 'korean', label: '韩文' },
       ],
     },
     {
@@ -54,6 +62,14 @@
         { value: '', label: '全部' },
         { value: 'doujinshi', label: '同人志' },
         { value: 'manga', label: '漫画' },
+        { value: 'artistcg', label: '画师CG' },
+        { value: 'gamecg', label: '游戏CG' },
+        { value: 'western', label: '西方' },
+        { value: 'non-h', label: '非H' },
+        { value: 'imageset', label: '图集' },
+        { value: 'cosplay', label: 'Cosplay' },
+        { value: 'asianporn', label: '亚洲' },
+        { value: 'misc', label: '杂项' },
       ],
     },
   ];
@@ -103,7 +119,7 @@
     apiVersion: 1,
     key: 'nhentai',
     name: 'nhentai',
-    version: '1.1.0',
+    version: '1.1.1',
     minAppVersion: '3.0.0',
     type: 'comic',
     category: 'doujin',
@@ -129,6 +145,7 @@
           { value: 'chinese', label: '中文' },
           { value: 'japanese', label: '日文' },
           { value: 'english', label: '英文' },
+          { value: 'korean', label: '韩文' },
         ],
       },
     ],
@@ -215,6 +232,8 @@
         pages: r.num_pages || 0,
         likes: r.num_favorites || 0,
         language: languageOf(r.tag_ids),
+        uploaded: r.upload_date ? formatDate(r.upload_date) : undefined,
+        category: r.category ? String(r.category) : undefined,
       };
     },
 
@@ -313,10 +332,21 @@
         }));
     },
 
-    async random() {
-      const data = await this.http.json(API + '/galleries/random');
-      if (!data || !data.id) throw Jmlis.error('NOT_FOUND', 'nhentai 随机接口没有返回作品');
-      return String(data.id);
+    async related(workId) {
+      const id = String(workId || '').trim();
+      if (!/^\d{1,12}$/.test(id)) return { items: [], page: 1, hasNext: false };
+      try {
+        const data = await this.http.json(API + '/galleries/' + encodeURIComponent(id) + '/related');
+        const list = Array.isArray(data)
+          ? data
+          : (data && Array.isArray(data.result) ? data.result : []);
+        const items = await Promise.all(
+          list.filter((r) => r && r.id).map((r) => this._toItem(r))
+        );
+        return { items, page: 1, hasNext: false };
+      } catch (_) {
+        return { items: [], page: 1, hasNext: false };
+      }
     },
 
     async comments(value, req) {
@@ -415,9 +445,6 @@
         const primaryIdx = i % images.length;
         return {
           url: images[primaryIdx] + '/' + cleanPath,
-          fallbacks: images
-            .filter((_, j) => j !== primaryIdx)
-            .map((s) => s + '/' + cleanPath),
           width: p.width,
           height: p.height,
           thumb: p.thumbnail ? thumbServer + '/' + fixPath(p.thumbnail) : '',
@@ -427,10 +454,16 @@
 
       const authors = []
         .concat(byType.artist || [], byType.group || [])
-        .map((t) => t.name);
+        .map((t) => String(t.name));
+      const authorSearch = (byType.artist && byType.artist.length)
+        ? { keyword: 'artist:' + quoteTag(String(byType.artist[0].name)) }
+        : ((byType.group && byType.group.length)
+          ? { keyword: 'group:' + quoteTag(String(byType.group[0].name)) }
+          : undefined);
       const languages = (byType.language || [])
-        .map((t) => t.name)
-        .filter((n) => n !== 'translated');
+        .map((t) => String(t.name))
+        .filter((n) => n !== 'translated')
+        .map((n) => LANGUAGE_NAME_LABELS[n] || n);
       const titleObj = d.title || {};
       const coverPath = (d.cover && d.cover.path) || (d.thumbnail && d.thumbnail.path) || '';
 
@@ -438,15 +471,17 @@
         pages,
         detail: {
           id: String(d.id),
-          title: titleObj.english || titleObj.pretty || String(d.id),
+          title: titleObj.english || titleObj.japanese || titleObj.pretty || String(d.id),
           subtitle: titleObj.japanese || '',
           cover: await this._thumbUrl(coverPath),
           url: HOME + '/g/' + d.id + '/',
           authors,
+          author: authors.length ? { name: authors[0], search: authorSearch } : undefined,
+          authorSearch,
           category: (byType.category || []).map((t) => t.name).join(', '),
           language: languages.join(', '),
           pages: d.num_pages || pages.length,
-          likes: d.num_favorites || 0,
+          likes: String(d.num_favorites || 0),
           uploaded: formatDate(d.upload_date),
           tags,
           chapters: null,
@@ -469,7 +504,6 @@
       return {
         pages: pages.map((p) => ({
           url: p.url,
-          fallbacks: p.fallbacks,
           width: p.width,
           height: p.height,
         })),

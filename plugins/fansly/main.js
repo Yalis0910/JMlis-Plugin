@@ -139,9 +139,9 @@
     const parsed = Jmlis.url.parse(url);
     const headers = { Accept: 'application/json' };
     if (initialize) {
-      const token = await ctx.store.get(STORE_TOKEN);
-      const clientId = String((await ctx.store.get(STORE_CLIENT_ID)) || '');
-      const sessionId = String((await ctx.store.get(STORE_SESSION_ID)) || '');
+      const token = await readAuthKey(ctx, STORE_TOKEN, LEGACY_STORE_TOKEN);
+      const clientId = String((await readAuthKey(ctx, STORE_CLIENT_ID, LEGACY_STORE_CLIENT_ID)) || '');
+      const sessionId = String((await readAuthKey(ctx, STORE_SESSION_ID, LEGACY_STORE_SESSION_ID)) || '');
       headers['fansly-client-ts'] = String(await nextClientTimestamp(ctx));
       headers['fansly-client-check'] = clientCheck(parsed ? parsed.pathname : `/api/v1${path}`, clientId);
       if (clientId) headers['fansly-client-id'] = clientId;
@@ -189,6 +189,75 @@
     }
   }
 
+  function formatDuration(seconds) {
+    const sec = Math.floor(Number(seconds) || 0);
+    if (sec <= 0) return '';
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    const mm = String(m).padStart(2, '0');
+    const ss = String(s).padStart(2, '0');
+    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+
+  function parseMetaObj(value) {
+    if (!value) return null;
+    if (typeof value === 'object') return value;
+    try {
+      const parsed = JSON.parse(String(value));
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function extractMediaDuration(raw) {
+    if (!raw) return '';
+    let sec = Number(raw.duration);
+    if (!Number.isFinite(sec) || sec <= 0) {
+      const meta = parseMetaObj(raw.metadata);
+      if (meta && Number(meta.duration) > 0) sec = Number(meta.duration);
+    }
+    if ((!Number.isFinite(sec) || sec <= 0) && Array.isArray(raw.variants)) {
+      for (const v of raw.variants) {
+        const meta = v ? parseMetaObj(v.metadata) : null;
+        if (meta && Number(meta.duration) > 0) {
+          sec = Number(meta.duration);
+          break;
+        }
+      }
+    }
+    return formatDuration(sec);
+  }
+
+  function extractAspect(raw, fallback) {
+    const w = Number(raw && raw.width);
+    const h = Number(raw && raw.height);
+    if (Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0) {
+      const ratio = w / h;
+      if (ratio > 0.2 && ratio < 5.0) return ratio;
+    }
+    return fallback;
+  }
+
+  function firstLocationUrl(obj) {
+    const rawLoc =
+      (obj && obj.locations && obj.locations[0] && obj.locations[0].location) ||
+      (obj && obj.location) ||
+      '';
+    return cleanUrl(rawLoc);
+  }
+
+  function previewLocationUrl(variants) {
+    const list = Array.isArray(variants) ? variants : [];
+    const preview =
+      list.find((v) => v && v.type === 3 && firstLocationUrl(v)) ||
+      list.find((v) => v && v.type === 1 && /^image\//i.test(String(v.mimetype || '')) && firstLocationUrl(v)) ||
+      list.find((v) => v && v.type === 4 && firstLocationUrl(v)) ||
+      list.find((v) => v && /^image\//i.test(String(v.mimetype || '')) && firstLocationUrl(v));
+    return preview ? { url: firstLocationUrl(preview), width: Number(preview.width) || 0, height: Number(preview.height) || 0 } : { url: '', width: 0, height: 0 };
+  }
+
   function buildWork(suggestion, data, loggedIn) {
     const offer = String((suggestion && suggestion.mediaOfferId) || '');
     const accountMedia = Array.isArray(data && data.accountMedia) ? data.accountMedia : [];
@@ -197,44 +266,121 @@
     const media = accountMedia.find((x) => x && String(x.id) === offer);
     const postId = String((suggestion && suggestion.correlationId) || '');
     const post = posts.find((x) => x && String(x.id) === postId);
-    if (
-      !media ||
-      !media.media ||
-      Number(media.media.type) !== 2 ||
-      !/^video\//i.test(String(media.media.mimetype || '')) ||
-      !ID_RE.test(offer)
-    ) {
+    if (!media || !media.media || !ID_RE.test(offer)) {
       return null;
     }
     const raw = media.media;
+    const mediaTypeNum = Number(raw.type);
+    const mimeStr = String(raw.mimetype || '');
+    const isVideo = mediaTypeNum === 2 && /^video\//i.test(mimeStr);
+    const isImage = mediaTypeNum === 1 && (!mimeStr || /^image\//i.test(mimeStr));
+    if (!isVideo && !isImage) {
+      return null;
+    }
     const sensitive = (Number(raw.flags) & 128) !== 0;
     const variants = Array.isArray(raw.variants) ? raw.variants : [];
-    const rawLoc = (raw.locations && raw.locations[0] && raw.locations[0].location) || raw.location;
-    const location = cleanUrl(rawLoc || '');
+    const location = firstLocationUrl(raw);
     const paid = media.access !== true;
+    const playable = isVideo
+      ? Boolean(location || variants.some((v) => v && firstLocationUrl(v) && !/^image\//i.test(String(v.mimetype || ''))))
+      : Boolean(location);
     const access =
       !paid &&
       media.deleted !== true &&
       (!sensitive || loggedIn) &&
-      Boolean(location) &&
-      /^video\/(?:mp4|quicktime)$/i.test(String(raw.mimetype || ''));
+      playable;
     const needsLogin = !paid && !loggedIn && !access;
-    const preview =
-      variants.find((v) => v && v.type === 3) ||
-      variants.find((v) => v && v.type === 1) ||
-      variants.find((v) => v && v.type === 4);
-    const previewLoc = preview && preview.locations && preview.locations[0] && preview.locations[0].location;
-    const cover = cleanUrl(previewLoc || '');
+    const previewInfo = previewLocationUrl(variants);
+    const cover = previewInfo.url || (isImage ? location : '');
+    const coverAspect = extractAspect(
+      previewInfo.width && previewInfo.height ? previewInfo : raw,
+      isVideo ? 9 / 16 : 3 / 4,
+    );
+    const duration = isVideo ? extractMediaDuration(raw) : '';
     const account = accounts.find((x) => x && String(x.id) === String(media.accountId));
     const accountName = String((account && (account.displayName || account.username)) || '');
-    const title = String((post && post.content) || accountName || 'Fansly 视频')
+    const accountHandle = String((account && account.username) || '').trim();
+    const accountAvatar = firstLocationUrl(account && account.avatar);
+    const rawContent = String((post && post.content) || '').trim();
+    const fallbackTitle = isImage ? 'Fansly 图片' : 'Fansly 视频';
+    const title = String(rawContent || accountName || fallbackTitle)
       .trim()
       .slice(0, 160)
-      .replace(/[\uD800-\uDBFF]$/, '') || 'Fansly 视频';
+      .replace(/[\uD800-\uDBFF]$/, '') || fallbackTitle;
     const tagNames = (Array.isArray(suggestion && suggestion.postTags) ? suggestion.postTags : [])
       .map((x) => x && x.tag)
       .filter((x) => typeof x === 'string' && x.trim() && x.length < 80)
       .map((x) => x.trim());
+
+    const attachmentsOut = [];
+    const imageUrls = [];
+    if (post && Array.isArray(post.attachments) && post.attachments.length) {
+      for (const att of post.attachments) {
+        if (!att || att.contentType !== 1) continue;
+        const am = accountMedia.find((x) => x && String(x.id) === String(att.contentId));
+        if (!am || !am.media) continue;
+        const amRaw = am.media;
+        const amType = Number(amRaw.type);
+        if (amType !== 1 && amType !== 2) continue;
+        const amLoc = firstLocationUrl(amRaw);
+        const amPrev = previewLocationUrl(amRaw.variants);
+        const amLocked = am.access !== true || am.deleted === true;
+        const amAspect = extractAspect(amPrev.width && amPrev.height ? amPrev : amRaw, amType === 2 ? 9 / 16 : 3 / 4);
+        const attItem = {
+          type: amType === 1 ? 'image' : 'video',
+          aspect: amAspect,
+          chapterId: String(am.id),
+        };
+        if (amType === 1 && amLoc) {
+          attItem.url = amLoc;
+          if (!amLocked) imageUrls.push(amLoc);
+        }
+        if (amPrev.url || (amType === 1 && amLoc)) {
+          attItem.preview = amPrev.url || amLoc;
+        }
+        if (Number(amRaw.width) > 0) attItem.width = Math.round(Number(amRaw.width));
+        if (Number(amRaw.height) > 0) attItem.height = Math.round(Number(amRaw.height));
+        if (amType === 2) {
+          const d = extractMediaDuration(amRaw);
+          if (d) attItem.duration = d;
+        }
+        if (amLocked) attItem.blurred = true;
+        attachmentsOut.push(attItem);
+      }
+    }
+    if (!attachmentsOut.length && (cover || location)) {
+      const single = {
+        type: isImage ? 'image' : 'video',
+        aspect: coverAspect,
+        chapterId: offer,
+      };
+      if (isImage && location) single.url = location;
+      if (cover) single.preview = cover;
+      if (Number(raw.width) > 0) single.width = Math.round(Number(raw.width));
+      if (Number(raw.height) > 0) single.height = Math.round(Number(raw.height));
+      if (duration) single.duration = duration;
+      if (!access) single.blurred = true;
+      attachmentsOut.push(single);
+    }
+    if (isImage && location && !imageUrls.length && access) {
+      imageUrls.push(location);
+    }
+
+    const sanitizedVariants = variants
+      .map((v) => {
+        if (!v) return null;
+        const vUrl = firstLocationUrl(v);
+        if (!vUrl) return null;
+        return {
+          type: Number(v.type) || 0,
+          mimetype: String(v.mimetype || ''),
+          width: Number(v.width) || 0,
+          height: Number(v.height) || 0,
+          location: vUrl,
+        };
+      })
+      .filter(Boolean);
+
     const entry = {
       id: offer,
       accountId: String(media.accountId || ''),
@@ -243,31 +389,71 @@
       needsLogin,
       sensitive,
       fetchedAt: Date.now(),
+      images: imageUrls,
       media: {
         id: String(raw.id || ''),
-        type: Number(raw.type),
-        mimetype: String(raw.mimetype || ''),
+        type: mediaTypeNum,
+        mimetype: mimeStr,
+        width: Number(raw.width) || 0,
+        height: Number(raw.height) || 0,
         location,
+        variants: sanitizedVariants,
       },
     };
+    const publishedMs = Number(post && post.createdAt) * 1000;
+    const publishedAt = Number.isFinite(publishedMs) && publishedMs > 0 && publishedMs < 8640000000000000
+      ? new Date(publishedMs).toISOString()
+      : '';
     const work = {
       id: offer,
       title,
-      description: String((post && post.content) || '').trim(),
+      description: rawContent,
       subtitle: accountName,
       authors: accountName ? [accountName] : [],
       cover,
-      coverAspect: 9 / 16,
+      coverAspect,
       url: postId ? `${BASE}/post/${postId}` : `${BASE}/media/${offer}`,
       locked: !access,
-      loginRequired: needsLogin,
       tags: tagNames.length
         ? [{ namespace: 'tag', label: '标签', tags: tagNames.map((name) => ({ name, keyword: name })) }]
         : [],
-      mediaKind: 'video',
+      mediaType: isImage ? 'comic' : 'video',
       chapters: null,
       singleChapterId: offer,
     };
+    if (duration) work.duration = duration;
+    if (publishedAt) {
+      work.publishedAt = publishedAt;
+      work.uploaded = publishedAt;
+    }
+    if (attachmentsOut.length) work.media = attachmentsOut;
+    if (isImage && imageUrls.length) work.pages = imageUrls.length;
+    if (accountName || accountHandle) {
+      const authorObj = { name: accountName || accountHandle };
+      if (accountHandle) {
+        authorObj.handle = accountHandle;
+        authorObj.search = { keyword: accountHandle };
+        work.authorSearch = { keyword: accountHandle };
+      }
+      if (accountAvatar) authorObj.avatar = accountAvatar;
+      work.author = authorObj;
+    }
+    const stats = {};
+    const likeCount = Number(post && (post.likeCount ?? post.likes));
+    const viewCount = Number(post && (post.viewCount ?? post.views));
+    const commentCount = Number(post && (post.replyCount ?? post.commentCount));
+    if (Number.isFinite(likeCount) && likeCount > 0) {
+      stats.likes = Math.floor(likeCount);
+      work.likes = String(Math.floor(likeCount));
+    }
+    if (Number.isFinite(viewCount) && viewCount > 0) {
+      stats.views = Math.floor(viewCount);
+      work.views = Math.floor(viewCount);
+    }
+    if (Number.isFinite(commentCount) && commentCount > 0) {
+      stats.comments = Math.floor(commentCount);
+    }
+    if (Object.keys(stats).length) work.stats = stats;
     if (
       ID_RE.test(postId) &&
       Array.isArray(post && post.attachments) &&
@@ -300,7 +486,7 @@
     const loggedIn = (await ctx.store.get(STORE_LOGGED_IN)) === true;
     const built = response.mediaOfferSuggestions
       .map((s) => buildWork(s, response.aggregationData, loggedIn))
-      .filter((x) => x && (x.entry.access || x.entry.needsLogin));
+      .filter(Boolean);
     if (!built.length) {
       ctx.log('info', { action, reason: 'NO_VIDEO' });
     }
@@ -359,24 +545,107 @@
     if (previous && Date.now() - previous.fetchedAt < MEDIA_CACHE_TTL) {
       return previous;
     }
-    const rows = await apiRequest(ctx, '/account/media', { ids: mediaId });
-    if (!Array.isArray(rows)) throw Jmlis.error('PARSE', 'Fansly 返回的数据无效');
-    const media = rows.find((row) => row && String(row.id) === mediaId);
     const loggedIn = (await ctx.store.get(STORE_LOGGED_IN)) === true;
+    let media = null;
+    try {
+      const rows = await apiRequest(ctx, '/account/media', { ids: mediaId });
+      if (Array.isArray(rows)) {
+        media = rows.find((row) => row && String(row.id) === mediaId) || null;
+      }
+    } catch (err) {
+      if (!previous || (err && err.code === 'LOGIN_REQUIRED')) throw err;
+    }
+    let agg = { accountMedia: media ? [media] : [], posts: [], accounts: [] };
+    let postId = (previous && previous.postId) || '';
+    if (!media) {
+      // Cold-start fallback: id may be a /post/<id> link
+      try {
+        const postRes = await apiRequest(ctx, '/post', { ids: mediaId });
+        const post = postRes && Array.isArray(postRes.posts)
+          ? postRes.posts.find((p) => p && String(p.id) === mediaId)
+          : null;
+        if (post && Array.isArray(postRes.accountMedia) && postRes.accountMedia.length) {
+          const att = Array.isArray(post.attachments)
+            ? post.attachments.find((a) => a && a.contentType === 1)
+            : null;
+          const targetMedia = (att && postRes.accountMedia.find((m) => m && String(m.id) === String(att.contentId)))
+            || postRes.accountMedia[0];
+          if (targetMedia && ID_RE.test(String(targetMedia.id || ''))) {
+            media = targetMedia;
+            postId = mediaId;
+            agg = {
+              accountMedia: postRes.accountMedia,
+              posts: postRes.posts,
+              accounts: Array.isArray(postRes.accounts) ? postRes.accounts : [],
+            };
+          }
+        }
+      } catch (_) {}
+    } else if (!previous || !previous.preview) {
+      try {
+        const locRes = await apiRequest(ctx, '/mediaoffers/mediaoffers', {
+          locationType: 1001,
+          mediaOfferId: mediaId,
+        });
+        const loc = locRes && Array.isArray(locRes.data)
+          ? locRes.data.find((row) => row && String(row.mediaOfferId) === mediaId && row.locationType === 1001 && ID_RE.test(String(row.correlationId || '')))
+          : null;
+        if (loc) {
+          postId = String(loc.correlationId);
+          const postRes = await apiRequest(ctx, '/post', { ids: postId });
+          if (postRes && typeof postRes === 'object') {
+            if (Array.isArray(postRes.posts)) agg.posts = postRes.posts;
+            if (Array.isArray(postRes.accounts)) agg.accounts = postRes.accounts;
+            if (Array.isArray(postRes.accountMedia)) {
+              const ids = new Set(agg.accountMedia.map((x) => String(x.id)));
+              for (const row of postRes.accountMedia) {
+                if (row && !ids.has(String(row.id))) agg.accountMedia.push(row);
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    if (!media) {
+      if (previous) return previous;
+      throw Jmlis.error('NOT_FOUND', '内容不存在或已被删除');
+    }
     const result = buildWork(
-      { mediaOfferId: mediaId },
-      { accountMedia: media ? [media] : [] },
+      { mediaOfferId: String(media.id), correlationId: postId },
+      agg,
       loggedIn,
     );
-    if (!result) throw Jmlis.error('NOT_FOUND', '视频不存在或已被删除');
+    if (!result) {
+      if (previous) return previous;
+      throw Jmlis.error('NOT_FOUND', '内容不存在或已被删除');
+    }
     result.entry.preview = {
-      ...result.work,
       ...(previous && previous.preview ? previous.preview : {}),
+      ...result.work,
       cover: result.work.cover || (previous && previous.preview && previous.preview.cover) || '',
       locked: !result.entry.access,
-      loginRequired: result.entry.needsLogin,
     };
-    if (!previous) result.entry.preview.url = `${BASE}/media/${mediaId}`;
+    if (previous && previous.preview) {
+      if (!result.work.description && previous.preview.description) {
+        result.entry.preview.description = previous.preview.description;
+      }
+      if (!result.work.publishedAt && previous.preview.publishedAt) {
+        result.entry.preview.publishedAt = previous.preview.publishedAt;
+        result.entry.preview.uploaded = previous.preview.uploaded || previous.preview.publishedAt;
+      }
+      if (!result.work.author && previous.preview.author) {
+        result.entry.preview.author = previous.preview.author;
+        result.entry.preview.authors = previous.preview.authors;
+      }
+      if ((!result.work.tags || !result.work.tags.length) && previous.preview.tags && previous.preview.tags.length) {
+        result.entry.preview.tags = previous.preview.tags;
+      }
+      if (!result.work.stats && previous.preview.stats) {
+        result.entry.preview.stats = previous.preview.stats;
+      }
+    }
+    if (!previous && !postId) result.entry.preview.url = `${BASE}/media/${String(media.id)}`;
+    if (postId && !result.entry.postId) result.entry.postId = postId;
     rememberEntries([result.entry]);
     return result.entry;
   }
@@ -394,7 +663,7 @@
   }
 
   async function verifySession(ctx) {
-    const token = await ctx.store.get(STORE_TOKEN);
+    const token = await readAuthKey(ctx, STORE_TOKEN, LEGACY_STORE_TOKEN);
     if (typeof token !== 'string' || !token) {
       await ctx.store.set(STORE_LOGGED_IN, false);
       return { loggedIn: false };
@@ -424,31 +693,27 @@
     apiVersion: 1,
     key: 'fansly',
     name: 'Fansly',
-    version: '1.1.0',
-    minAppVersion: '3.0.0',
-    type: 'video',
+    version: '1.1.2',
+    minAppVersion: '3.1.1',
+    type: 'mixed',
+    mediaTypes: ['video', 'comic'],
     category: 'shortvideo',
     language: 'en',
     color: '#00AFF0',
-    description: '匿名可看公开短视频；敏感内容需登录，支持标签搜索、联想、评论与 MP4 播放',
+    description: '支持公开短视频与图片帖；敏感/付费内容标注锁定，支持标签搜索、联想、评论与 MP4/HLS 播放',
     homepage: `${BASE}/explore/foryou`,
     domains: ['fansly.com'],
     network: { mode: 'native', vpnHint: true },
-    media: { mode: 'native', scope: 'session', origin: BASE },
     account: {
       type: 'cookies',
-      title: '登录 Fansly',
-      hint: '在 Fansly 网页完成登录后返回应用；敏感内容仍由 Fansly 权限控制。',
-      required: false,
       loginUrl: `${BASE}/`,
       cookieUrl: `${BASE}/`,
       requiredCookies: ['session_active_session'],
-      loginDomains: ['twitter.com', 'x.com', 'accounts.google.com', 'id.twitch.tv', 'www.twitch.tv'],
-      localStorageKeys: ['session_active_session', 'device_device_id'],
     },
     idPattern: '^[0-9]{15,21}$',
     linkPatterns: [
       'fansly\\.com/media/([0-9]{15,21})(?:[/?#]|$)',
+      'fansly\\.com/post/([0-9]{15,21})(?:[/?#]|$)',
     ],
     defaultFeed: 'recommend',
     layout: 'shortVideo',
@@ -463,7 +728,6 @@
         label: '标签',
         default: '',
         dynamic: true,
-        keywordDependent: true,
         options: [{ value: '', label: '默认' }],
       },
     ],
@@ -493,8 +757,38 @@
       if (!req || req.scope !== 'search' || req.filter !== 'tag') {
         throw Jmlis.error('CONFIG', '筛选参数无效');
       }
-      const rows = await searchTags(this, req.keyword);
-      return [{ value: '', label: '默认' }, ...rows.map((x) => ({ value: x.tag, label: x.label }))];
+      const kw = String(req.keyword || (req.values && req.values.keyword) || '').trim();
+      if (kw) {
+        const rows = await searchTags(this, kw);
+        return [{ value: '', label: '默认' }, ...rows.map((x) => ({ value: x.tag, label: x.label }))];
+      }
+      const options = [{ value: '', label: '默认' }];
+      const seen = new Set();
+      try {
+        const response = await apiRequest(this, '/contentdiscovery/media/suggestionsnew', {
+          before: 0,
+          after: '0',
+          tagIds: '',
+          limit: 20,
+          offset: 0,
+        });
+        const list = Array.isArray(response && response.mediaOfferSuggestions)
+          ? response.mediaOfferSuggestions
+          : [];
+        for (const s of list) {
+          const tags = Array.isArray(s && s.postTags) ? s.postTags : [];
+          for (const t of tags) {
+            const tag = String((t && t.tag) || '').trim();
+            const lower = tag.toLowerCase();
+            if (!tag || tag.length > 80 || seen.has(lower)) continue;
+            seen.add(lower);
+            options.push({ value: tag, label: tag });
+            if (options.length >= 21) break;
+          }
+          if (options.length >= 21) break;
+        }
+      } catch (_) {}
+      return options;
     },
 
     async search(req = {}) {
@@ -529,9 +823,37 @@
       return (await loadMedia(this, id)).preview;
     },
 
-    async videos(id) {
-      const mediaId = validId(id);
-      const entry = await loadMedia(this, mediaId);
+    async chapter(id, chapterId) {
+      const targetId = chapterId && chapterId !== '_' && ID_RE.test(String(chapterId))
+        ? String(chapterId)
+        : validId(id);
+      const entry = await loadMedia(this, targetId);
+      if (!entry.access) {
+        if (entry.paid) {
+          throw Jmlis.error('UNSUPPORTED', '此内容需要在 Fansly 订阅或购买后才能观看');
+        }
+        if ((await this.store.get(STORE_LOGGED_IN)) !== true) {
+          throw Jmlis.error('LOGIN_REQUIRED', '请先登录 Fansly 后查看此内容');
+        }
+        throw Jmlis.error('UNSUPPORTED', '此内容暂无可用图片地址');
+      }
+      const urls = Array.isArray(entry.images) && entry.images.length
+        ? entry.images
+        : (entry.media && entry.media.type === 1 && entry.media.location ? [entry.media.location] : []);
+      if (!urls.length) throw Jmlis.error('UNSUPPORTED', '此内容暂无可用图片地址');
+      return {
+        pages: urls.map((url) => ({
+          url,
+          headers: { Referer: `${BASE}/` },
+        })),
+      };
+    },
+
+    async videos(id, episodeId) {
+      const targetId = episodeId && episodeId !== '_' && ID_RE.test(String(episodeId))
+        ? String(episodeId)
+        : validId(id);
+      const entry = await loadMedia(this, targetId);
       if (!entry.access) {
         if (entry.paid) {
           throw Jmlis.error('UNSUPPORTED', '此视频需要在 Fansly 订阅或购买后才能观看');
@@ -541,17 +863,45 @@
         }
         throw Jmlis.error('UNSUPPORTED', '此视频暂无可用播放地址');
       }
-      const mp4 = entry.media && entry.media.location;
-      if (!mp4) throw Jmlis.error('UNSUPPORTED', '此视频暂无可用播放地址');
-      return [
-        {
-          url: mp4,
-          format: 'mp4',
-          label: 'MP4',
-          preferred: true,
+      const sources = [];
+      const seen = new Set();
+      const pushSource = (rawUrl, mime, h, isHlsHint) => {
+        const url = cleanUrl(rawUrl);
+        if (!url || seen.has(url)) return;
+        const parsed = Jmlis.url.parse(url);
+        const path = parsed ? parsed.pathname : '';
+        const mimeLow = String(mime || '').toLowerCase();
+        const isHls = Boolean(isHlsHint || mimeLow.includes('mpegurl') || /\.m3u8$/i.test(path));
+        const isMp4 = mimeLow.includes('mp4') || mimeLow.includes('quicktime') || /\.(?:mp4|mov)$/i.test(path);
+        if (!isHls && !isMp4) return;
+        seen.add(url);
+        const height = Number(h) > 0 ? Math.round(Number(h)) : 0;
+        const format = isHls ? 'hls' : 'mp4';
+        sources.push({
+          url,
+          format,
+          quality: height > 0 ? String(height) : (isHls ? 'auto' : 'original'),
+          label: height > 0 ? `${height}P${isHls ? ' HLS' : ''}` : (isHls ? 'HLS' : 'MP4'),
           headers: { Referer: `${BASE}/` },
-        },
-      ];
+        });
+      };
+      const variants = entry.media && Array.isArray(entry.media.variants) ? entry.media.variants : [];
+      for (const v of variants) {
+        if (!v || /^image\//i.test(String(v.mimetype || '')) || v.type === 3 || v.type === 4) continue;
+        pushSource(v.location, v.mimetype, v.height, v.type === 302 || v.type === 303);
+      }
+      if (entry.media && entry.media.location) {
+        pushSource(entry.media.location, entry.media.mimetype, entry.media.height, false);
+      }
+      if (!sources.length) throw Jmlis.error('UNSUPPORTED', '此视频暂无可用播放地址');
+      sources.sort((a, b) => {
+        const ah = /^\d+$/.test(a.quality) ? Number(a.quality) : 0;
+        const bh = /^\d+$/.test(b.quality) ? Number(b.quality) : 0;
+        if (bh !== ah) return bh - ah;
+        return (a.format === 'hls' ? 1 : 0) - (b.format === 'hls' ? 1 : 0);
+      });
+      sources[0].preferred = true;
+      return sources;
     },
 
     async comments(value, req = {}) {
@@ -747,7 +1097,7 @@
 
     async logout() {
       try {
-        await this.cookies.clear(`${BASE}/`);
+        await this.cookies.clear();
       } catch (_) {}
       await this.store.set(STORE_TOKEN, null);
       await this.store.set(STORE_SESSION_ID, null);
