@@ -1,0 +1,7 @@
+# Keep plugin scripts, templates, tools, and index strictly LF so SHA-256 hashes match GitHub raw files on Windows
+plugins/**/*.js text eol=lf
+templates/*.js text eol=lf
+tools/*.js text eol=lf
+tools/*.mjs text eol=lf
+index.json text eol=lf
+*.d.ts text eol=lf

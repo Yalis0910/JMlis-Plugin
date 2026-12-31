@@ -341,6 +341,10 @@ function main() {
         continue;
       }
       const source = fs.readFileSync(mainFile, 'utf8');
+      if (/\r\n/.test(source)) {
+        errors.push(`[${dirName}] main.js must use LF line endings (found CRLF)`);
+        continue;
+      }
       if (SECRET_PATTERN.test(source)) {
         errors.push(`[${dirName}] possible hardcoded credential/token detected`);
         continue;
@@ -392,6 +396,10 @@ function main() {
     for (const fileName of files) {
       const tplFile = path.join(templatesDir, fileName);
       const source = fs.readFileSync(tplFile, 'utf8');
+      if (/\r\n/.test(source)) {
+        errors.push(`[templates/${fileName}] must use LF line endings (found CRLF)`);
+        continue;
+      }
       if (SECRET_PATTERN.test(source)) {
         errors.push(`[templates/${fileName}] possible hardcoded credential/token detected`);
         continue;

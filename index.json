@@ -4,7 +4,7 @@
   "name": "JMlis 插件仓库",
   "description": "JMlis 漫画、小说与视频扩展插件仓库（支持在线订阅、校验与更新）",
   "homepage": "https://github.com/Yalis0910/JMlis-Plugin",
-  "updatedAt": "2026-12-31T01:40:37.464Z",
+  "updatedAt": "2026-12-31T03:03:48.707Z",
   "plugins": [
     {
       "key": "acfan",
@@ -21,7 +21,7 @@
       "language": "zh",
       "description": "ACFAN 漫画、里番动漫、视频与社区动态（吃瓜图文/视频）混合源，支持多标签、动态话题与热门UP主筛选、点击作者查看主页动态、全文搜索、漫画阅读、HLS 播放、推荐与评论",
       "file": "plugins/acfan/main.js",
-      "sha256": "4ce20ee6476711e261746082d2f6dba01cff4e0ad0401d3fcc84fefcc224849d",
+      "sha256": "a11e2ab4289decc6ae8c447b6d9b7751d8bb6f3eb79449e81058de746c4a65a9",
       "domains": [
         "acpcssr.jqfvntoo.work",
         "acfan1.730nun1l.work",
@@ -215,7 +215,7 @@
       "language": "multi",
       "description": "二次元图片图集，保留站内安全、擦边与 R18 分级",
       "file": "plugins/danbooru/main.js",
-      "sha256": "46db2ac194e302d77723571373940dfcfe18d17aff95a0b8e748c2d8b4920f65",
+      "sha256": "1182f969ba494c6e8d2ebfb9539c47f3c48528a083434ef27a539bc63e116ffa",
       "domains": [
         "donmai.us"
       ],
@@ -337,7 +337,7 @@
       "language": "zh",
       "description": "吃瓜图文，支持分类、标签、搜索与视频",
       "file": "plugins/feed51cg/main.js",
-      "sha256": "f5078308d535483cd9054ff64f1769a03afc7cec8bd6fa0657ba37e25ecb7632",
+      "sha256": "f5b5f9cdd54404e0d6d6bfc56822b7976b8466209046b470afa1be156b404651",
       "domains": [
         "51cg1.com"
       ],
@@ -778,7 +778,7 @@
       "language": "multi",
       "description": "myfans.jp 创作者精选、排行榜与搜索，支持公开图片、视频及视频预览播放",
       "file": "plugins/myfans/main.js",
-      "sha256": "0c7d9a3c9457c7f861443f7d667abb8a68eadba715c6ca991cef2fa8d635d5d0",
+      "sha256": "2804216d73a61d7b3aa99b64b2d9d246b33c17e207669cec1e5dcfe188c1f671",
       "domains": [
         "myfans.jp",
         "api.myfans.jp",
@@ -881,7 +881,7 @@
       "language": "multi",
       "description": "插画与漫画社区，支持个性化推荐、排行、搜索和多页原图阅读",
       "file": "plugins/pixiv/main.js",
-      "sha256": "53224027ffbac7d1c65744a5de681754e344caa16db38975535eab9da205aada",
+      "sha256": "86970e9aa6259bd5177dce7e5eaadf9b9006848f1279f317f02f29b5d58f096e",
       "domains": [
         "pixiv.net",
         "www.pixiv.net",
@@ -1004,7 +1004,7 @@
       "language": "multi",
       "description": "Reddit 推荐、热门、搜索与帖子浏览，支持图文、视频与 RedGifs 嵌入播放（需登录）",
       "file": "plugins/reddit/main.js",
-      "sha256": "40c34ea706086b5f0f3f73464bd64c33f637131fe657d99d7fece94f47cb80b1",
+      "sha256": "732934bf26411287a155fa2bd3aa43a331036dd899e789f40a71ffcb53e7d474",
       "domains": [
         "reddit.com",
         "www.reddit.com",
@@ -1029,7 +1029,7 @@
       "language": "en",
       "description": "短视频热门、搜索与 MP4 播放",
       "file": "plugins/redgifs/main.js",
-      "sha256": "e64c36c3513fe8a8d3fb1f3d491477dab61f0acf4ae5aba3454a5e4335a42d52",
+      "sha256": "48f946a3f400469adbe1d29ebdc6ae830cc11f39f064e5bca05db89f0384c2a6",
       "domains": [
         "redgifs.com"
       ],
@@ -1105,7 +1105,7 @@
       "language": "en",
       "description": "竖屏短视频推荐，上下滑动连续播放",
       "file": "plugins/shorties/main.js",
-      "sha256": "3c9cdc8b39b193b6b9dd16b33785b6cc51a643a1cc2eea0a1d86438fc89be82f",
+      "sha256": "6b9c032bfddf18286949146e8a0c28cc6cf8e7fea08050d0637c6b6bf0ec30e2",
       "domains": [
         "pornhub.com"
       ],
@@ -1351,7 +1351,7 @@
       "language": "en",
       "description": "竖屏短视频推荐，支持连续播放和搜索",
       "file": "plugins/tikporn/main.js",
-      "sha256": "a61891d982550fc53125e2074d92c84e36d48a96732ee88b53f399d49a9b03ca",
+      "sha256": "8e26a9f873e0464cc031261d829ea5ec6ca8ddc0c57c6193c580a379751e268d",
       "domains": [
         "tik.porn"
       ],
@@ -1408,7 +1408,7 @@
       "language": "multi",
       "description": "推特（X）推荐、图集、视频集与搜索，支持图文、视频、评论及点赞/收藏互动（需登录）",
       "file": "plugins/twitter/main.js",
-      "sha256": "50acddf1994b3c661d25599c528605de7378b3ce2a215be49a4974fe2bc51181",
+      "sha256": "944be3888a895ed170a84450a5690ee0cf53e17f267c10efdc89460c013686ab",
       "domains": [
         "x.com",
         "twitter.com",
